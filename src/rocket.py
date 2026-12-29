@@ -1,8 +1,10 @@
 """비공개 저장소의 로켓그로스 분석 DB(analysis.sqlite)를 대시보드가 읽는 합계로 줄이고 잠급니다.
 실행: DATA_KEY=... python src/rocket.py analysis.sqlite 기준일(2026-12-29)   →  rocket.enc
 캠페인 이름, 접수별 줄, 상품명은 넣지 않습니다."""
+import datetime as dt
 import json
 import os
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -24,8 +26,13 @@ def reduce(path, day):
         v[0 if kind == '환불' else 1] += 1
         v[2] += state == '폐기'
     out = {'기준일': day, '월별': month, '정산': pay, '반품': back}
-    if 'sellout' in {r[0] for r in db.execute("select name from sqlite_master")}:
+    tables = {r[0] for r in db.execute("select name from sqlite_master")}
+    if 'sellout' in tables:
         out.update(stock(db))
+    if 'inbound' in tables:
+        out['입고예정'] = coming(db, day)
+    if 'ad_bill_raw' in tables:
+        out['광고일'] = bill(db)
     return out
 
 
@@ -41,6 +48,30 @@ def sets(item, q, ok):
         if name in item and mark in item:
             return q // size, ok or checked
     return q, ok
+
+
+def coming(db, day):
+    """쿠팡 센터에 아직 들어가지 않은 입고. [[옵션, 도착 예정일, 수량]]. 예정일이 지난 요청은 쿠팡 재고 자료에서도 빠져 있어 뺍니다."""
+    got = {}
+    for o, d, want, came in db.execute('select "옵션 ID","입고일 (EDD)","입고요청수량","센터입고수량" from inbound'):
+        d = f'{str(d)[:4]}-{str(d)[4:6]}-{str(d)[6:8]}'
+        rest = round(float(want or 0)) - round(float(came or 0))
+        if d >= day and rest > 0:
+            got[o, d] = got.get((o, d), 0) + rest
+    return [[o, d, q] for (o, d), q in sorted(got.items(), key=lambda x: (x[0][1], x[0][0]))]
+
+
+def bill(db):
+    """날마다 청구된 광고비(부가세 제외). 청구서 기간 안에서 줄이 없는 날은 0원입니다. 캠페인 이름은 넣지 않습니다."""
+    got = {}
+    for d, v in db.execute('select "날짜","청구 가능 광고비" from ad_bill_raw'):
+        m = re.fullmatch(r'(\d{4})년 (\d\d)월 (\d\d)일', d or '')
+        if m:
+            got['-'.join(m.groups())] = got.get('-'.join(m.groups()), 0) + round(float(v or 0))
+    if not got:
+        return {}
+    a, b = (dt.date.fromisoformat(f(got)) for f in (min, max))
+    return {k: got.get(k, 0) for k in ((a + dt.timedelta(days=i)).isoformat() for i in range((b - a).days + 1))}
 
 
 def stock(db):
@@ -74,7 +105,7 @@ def join(s, got):
     """운영 시트에 이미 있는 달은 시트를 그대로 씁니다."""
     sheet = s.setdefault('시트', {})
     sheet['월별'] = {**got['월별'], **sheet.get('월별', {})}
-    s['로켓'] = {k: got[k] for k in ('기준일', '정산', '반품', '보관', '추정원가', '발주') if k in got}
+    s['로켓'] = {k: got[k] for k in ('기준일', '정산', '반품', '보관', '추정원가', '발주', '입고예정', '광고일') if k in got}
     for o, n in got.get('이름', {}).items():
         s.setdefault('상품명', {})[o] = s.get('상품명', {}).get(o) or n
 

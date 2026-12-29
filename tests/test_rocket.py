@@ -27,6 +27,15 @@ class Rocket(unittest.TestCase):
         self.assertEqual((s['시트']['월별']['2026-02'], sorted(s['시트']['월별'])), ('시트 값', ['2026-01', '2026-02']))
 
 
+    def test_입고_예정과_날마다_광고비(self):
+        db = sqlite3.connect(':memory:')
+        db.executescript('''create table inbound("옵션 ID","입고일 (EDD)","입고요청수량","센터입고수량");
+        insert into inbound values('11','20260105','40','0.0'),('11','20260105','60','0.0'),('12','20260105','10','10.0'),('13','20260101','50','0.0'),('14','20260106','10','4.0');
+        create table ad_bill_raw("날짜","캠페인명","청구 가능 광고비");
+        insert into ad_bill_raw values('전체',null,'300'),('2026년 01월 01일',null,'100'),(null,'가상 캠페인','100'),('2026년 01월 03일',null,'200');''')
+        self.assertEqual(rocket.coming(db, '2026-01-04'), [['11', '2026-01-05', 100], ['14', '2026-01-06', 6]])
+        self.assertEqual(rocket.bill(db), {'2026-01-01': 100, '2026-01-02': 0, '2026-01-03': 200})
+
     def test_낱개_발주를_세트로(self):
         self.assertEqual(rocket.sets('가상 고데기 정리함 거치대, 3개, 투명', 1800, False), (600, True))
         self.assertEqual(rocket.sets('가상 모종트레이, 5개', 250, False), (50, True))
