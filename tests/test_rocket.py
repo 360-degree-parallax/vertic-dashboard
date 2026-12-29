@@ -32,6 +32,8 @@ class Rocket(unittest.TestCase):
         self.assertEqual(rocket.sets('가상 모종트레이, 5개', 250, False), (50, True))
         self.assertEqual(rocket.sets('가상 고데기 정리함, 4개', 240, False), (240, False))
         self.assertEqual(rocket.sets('가상 필름', 10, True), (10, True))
+        self.assertEqual(rocket.sets('가상 발매트, 토마토', 100, False), (100, True))
+        self.assertEqual(rocket.sets('가상 발매트, 그레이', 100, False), (100, False))
 
     def test_발주와_보관_기간(self):
         db = sqlite3.connect(':memory:')
