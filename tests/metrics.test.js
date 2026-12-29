@@ -37,4 +37,5 @@ test('이익 폭포: 단계 합계가 이익 차이와 같다. 신규와 단종 
   near(r.vol, 200); near(r.price, -120); near(r.mix, 200); near(r.from + r.vol + r.price + r.mix + r.coupon + r.cogs + r.fee, r.to); near(r.to, 480 + 120);
 });
 test('네 칸: 기준과 같으면 오른쪽 위. 중앙값과 파레토', () => { eq(K.quad(5, 5, 5, 5), 'tr'); eq(K.quad(4, 6, 5, 5), 'tl'); eq(K.quad(6, 4, 5, 5), 'br'); eq(K.median([3, 1, 2, 10]), 2.5); eq(K.median([]), 0); const p = K.pareto([1, 6, 3, -2], x => x); eq(p.length, 3); near(p[0].share, .6); near(p[2].cum, 1); });
+test('취소율: 주문이 적은 상품은 전체 비율, 쿠팡 값이 더 크면 0', () => { const r = K.cutRate([[1, 100, 80], [2, 5, 0], [3, 95, 100]]); near(r.all, .1); near(r.of(1), .2); near(r.of(2), .1); eq(r.of(3), 0); near(r.of(9), .1); eq(K.cutRate([]).of(1), null); });
 console.log(bad ? '실패가 있습니다' : '모두 통과');

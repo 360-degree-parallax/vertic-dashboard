@@ -197,6 +197,28 @@ def ops(s):
         sale = whole.get(k, {}) if full or not extra else {i: v[:2] for i, v in extra.items()}
         month[k] = {'src': '주문' if full or not extra else '시트', 'more': bool(extra), 'part': not full and not extra,
                     'rows': [[i, *sale.get(i, [0, 0]), *(extra[i][2:] if i in extra else [None] * 5)] for i in sorted(set(sale) | set(extra)) if any(sale.get(i, [0])) or any(extra.get(i, [0]))]}
+    # 취소: 시트에 없는 달은 재고 API의 30일 판매수(취소를 뺀 값으로 봄)와 같은 30일의 주문 수를 견줍니다
+    sold = {}
+    for h, i, q, *_ in lines:
+        z = sold.setdefault(i, {})
+        z[h // 24] = z.get(h // 24, 0) + q
+    def near(d):
+        got = [k for k in s['재고기록'] if abs(day(k) - d) <= 10 and day(k) >= 30]
+        if not got:
+            return None
+        k = min(got, key=lambda k: abs(day(k) - d))
+        kept = {}
+        for o, v in s['재고기록'][k].items():
+            if o in side and v[1] is not None:
+                kept[side[o]] = kept.get(side[o], 0) + v[1]
+        rows = [[i, sum(q for d, q in sold.get(i, {}).items() if day(k) - 30 <= d < day(k)), v] for i, v in sorted(kept.items())]
+        rows = [r for r in rows if r[1]]
+        return {'day': day(k), 'rows': rows} if rows else None
+    cut = {'last': near(done + 1)}
+    for k, v in month.items():
+        if not v['more']:
+            end = day((dt.date.fromisoformat(k + '-28') + dt.timedelta(days=4)).replace(day=1).isoformat())
+            cut[k] = near(min(end, done + 1))
     f = s.get('파일', {})
     back = []
     for r in f.get('보고서', []):       # 화면에는 상품 순서로 바꾼 합계만 보냅니다
@@ -238,7 +260,7 @@ def ops(s):
     good = {k: ok.get(k) or (None if f'쿠팡 {k} 수집 확인' in s.get('오류', {}) else s.get('수집')) for k in ('판매', '재고')}
     kept = {t[0]: t[5] for t in text['보관표']}
     return {'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
-            'ads': [[*k, *v] for k, v in sorted(ads.items())], 'check': [[i, said[i], thirty.get(i, 0)] for i in sorted(said)], 'part': [], 'month': month,
+            'ads': [[*k, *v] for k, v in sorted(ads.items())], 'check': [[i, said[i], thirty.get(i, 0)] for i in sorted(said)], 'part': [], 'month': month, 'cut': cut,
             'cn': po, 'back': [[i, *v] for i, v in sorted(returned.items())], 'backDay': sheet.get('기준일', ''), 'kw': [[r[0], r[1], r[9], r[10]] for r in s['키워드']],
             'paidOct': kept.get('10월 실제 정산', []), 'daily': kept.get('마감한 일별 마진', []), 'began': s.get('지난끝', ''),
             'goal': [r for r in text['목표'] if r[3] != 'nv'], 'set': {k: s['설정'][k] for k in ('전환 잠정기간', '판단 최소 클릭수', '판단 최소 광고비', '발주 소요일', '안전재고', '목표 재고')},

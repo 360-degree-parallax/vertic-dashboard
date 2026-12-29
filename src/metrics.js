@@ -115,6 +115,13 @@ const K = (() => {
     return { weeks: W, open: !!open, income: income.length > 0, low: W.filter(w => w.bal != null).sort((x, y) => x.bal - y.bal)[0] || null, skipped: rows.filter(r => use(r) && skip(r)).length };
   }
 
-  return { add, div, unit, pnl, roas, breakeven, demand, stockDays, runway, deadline, reorder, bridge, quad, median, pareto, change, cohort, payouts, cash };
+  /* 취소율. 옵션별 [주문 수, 취소를 뺀 수]. 주문이 10개보다 적으면 우연이 커서 전체 비율을 씁니다 */
+  const cutRate = (rows, few = 10) => {
+    const q = add(rows, r => r[1]), all = q ? Math.min(1, Math.max(0, 1 - add(rows, r => r[2]) / q)) : null;
+    const own = new Map(rows.filter(r => r[1] >= few).map(r => [r[0], Math.min(1, Math.max(0, 1 - r[2] / r[1]))]));
+    return { all, own, of: i => own.has(i) ? own.get(i) : all };
+  };
+
+  return { add, div, unit, pnl, roas, breakeven, demand, stockDays, runway, deadline, reorder, bridge, quad, median, pareto, cutRate, change, cohort, payouts, cash };
 })();
 if (typeof module != 'undefined') module.exports = K;
