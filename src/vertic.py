@@ -71,44 +71,65 @@ def money(x):
     return int(float(str(x).replace(',', '')))
 
 
-def orders(keys, start, end, options):
-    """결제일(한국 시간) start~end의 필름 판매. {날짜: {옵션: [수량, 금액]}}, 연결 안 된 필름 옵션"""
-    out, new, done, a = defaultdict(lambda: defaultdict(lambda: [0, 0])), {}, set(), start
+def sales_range(s, today):
+    """다시 받아야 할 판매 기간. 최근 3일은 늦게 들어온 주문 때문에 매번 다시 받습니다."""
+    done = D(s.get('판매기준일') or max(r[0] for r in s['판매']))
+    start = max(D(s['기존자료끝']) + dt.timedelta(days=1), min(done + dt.timedelta(days=1), today - dt.timedelta(days=3)))
+    return start if '대조' in s else D(s['대조시작'])
+
+
+def fetch_orders(keys, start, end):
+    """쿠팡에서 결제일 start~end 주문을 받아 계산에 필요한 값만 남깁니다."""
+    out, a = {}, start
     while a <= end:
         b = min(a + dt.timedelta(days=27), end)
         # 종료일 포함 여부에 상관없도록 하루 넉넉하게 받고 결제 시각으로 다시 거릅니다
         for o in pages(keys, 'orders', {'paidDateFrom': f'{a:%Y%m%d}', 'paidDateTo': f'{b + dt.timedelta(days=1):%Y%m%d}'}):
-            if o['orderId'] in done:
-                continue
-            day = dt.datetime.fromtimestamp(int(o['paidAt']) / 1000, KST).date()
-            if not start <= day <= end:
-                continue
-            done.add(o['orderId'])
-            for i in o.get('orderItems') or []:
-                oid, q = str(i['vendorItemId']), int(i['salesQuantity'])
-                if oid in options:
-                    x = out[day.isoformat()][oid]
-                    x[0] += q
-                    x[1] += q * money(i['unitSalesPrice'])
-                elif '사생활' in str(i.get('productName')) and '노트북' in str(i.get('productName')):
-                    new[oid] = str(i['productName'])
+            out[o['orderId']] = [int(o['paidAt']), [[str(i['vendorItemId']), str(i.get('productName')), int(i['salesQuantity']), money(i['unitSalesPrice'])] for i in o.get('orderItems') or []]]
         a = b + dt.timedelta(days=1)
         time.sleep(GAP)
+    return list(out.values())
+
+
+def fetch_stock(keys):
+    return {str(r['vendorItemId']): [int((r.get('inventoryDetails') or {}).get('totalOrderableQuantity') or 0),
+                                     int((r.get('salesCountMap') or {}).get('SALES_COUNT_LAST_THIRTY_DAYS') or 0)] for r in pages(keys, 'inventory/summaries', {})}
+
+
+def orders(rows, start, end, options):
+    """결제일(한국 시간) start~end의 필름 판매. {날짜: {옵션: [수량, 금액]}}, 연결 안 된 필름 옵션"""
+    out, new = defaultdict(lambda: defaultdict(lambda: [0, 0])), {}
+    for paid, items in rows:
+        day = dt.datetime.fromtimestamp(paid / 1000, KST).date()
+        if not start <= day <= end:
+            continue
+        for oid, name, q, price in items:
+            if oid in options:
+                x = out[day.isoformat()][oid]
+                x[0] += q
+                x[1] += q * price
+            elif '사생활' in name and '노트북' in name:
+                new[oid] = name
     return out, new
 
 
 # ---------- 갱신
-def refresh_sales(s, keys):
+def refresh_sales(s, box):
+    """box: 컴퓨터가 보낸 묶음. 날짜는 묶음을 만든 시각을 기준으로 셉니다."""
+    if box.get('판매') is None:
+        raise Stop(box['오류']['판매'])
     SEED_END, CHECK_FROM = s['기존자료끝'], s['대조시작']     # SEED_END까지는 기존 판매 자료를 그대로 둡니다
-    today = now().date()
+    today = box['at'].date()
     yday = today - dt.timedelta(days=1)
-    start = max(D(SEED_END) + dt.timedelta(days=1), min(D(s['판매기준일']) + dt.timedelta(days=1), today - dt.timedelta(days=3)))
-    if '대조' not in s:
-        got, _ = orders(keys, D(CHECK_FROM), D(SEED_END), s['옵션'])
+    start = max(D(SEED_END) + dt.timedelta(days=1), D(box['시작']))
+    if start > D(s['판매기준일']) + dt.timedelta(days=1):
+        raise Stop('받은 판매 자료 사이에 빠진 날짜가 있어 넣지 않았습니다. 다음 수집 때 다시 맞춥니다.')
+    if '대조' not in s and box['시작'] <= CHECK_FROM:
+        got, _ = orders(box['판매'], D(CHECK_FROM), D(SEED_END), s['옵션'])
         api = [sum(v[k] for d in got.values() for v in d.values()) for k in (0, 1)]
         old = [sum(r[k] for r in s['판매'] if CHECK_FROM <= r[0] <= SEED_END) for k in (2, 3)]
         s['대조'] = {'API': api, '기존': old}
-    got, new = orders(keys, start, today, s['옵션'])
+    got, new = orders(box['판매'], start, today, s['옵션'])
     lo, hi = start.isoformat(), yday.isoformat()
     kept = [r for r in s['판매'] if not lo <= r[0] <= hi]
     fresh = [[d, int(o), v[0], v[1]] for d, x in sorted(got.items()) if d <= hi for o, v in x.items()]
@@ -119,23 +140,23 @@ def refresh_sales(s, keys):
     s['오늘'] = [today.isoformat(), sum(v[0] for v in t.values()), sum(v[1] for v in t.values())]
 
 
-def refresh_stock(s, keys):
-    got = {str(r['vendorItemId']): r for r in pages(keys, 'inventory/summaries', {})}
+def refresh_stock(s, box):
+    if box.get('재고') is None:
+        raise Stop(box['오류']['재고'])
+    got = box['재고']
     known = [o for o in s['옵션'] if o in got]
     if len(known) < len(s['옵션']) / 2:
         raise Stop(f"재고 목록에 필름 옵션이 {len(known)}개뿐이라 기존 자료를 지키고 멈췄습니다.")
-    yday = now().date() - dt.timedelta(days=1)
+    yday = box['at'].date() - dt.timedelta(days=1)
     week = defaultdict(int)
     for d, o, q, _ in s['판매']:
         if D(d) > yday - dt.timedelta(days=7):
             week[str(o)] += q
     new = {}
     for o in s['옵션']:
-        r = got.get(o, {})
-        m = int((r.get('salesCountMap') or {}).get('SALES_COUNT_LAST_THIRTY_DAYS') or 0)
-        q = int((r.get('inventoryDetails') or {}).get('totalOrderableQuantity') or 0)
+        q, m = got.get(o, [0, 0])
         new[o] = [q, week[o] if s['판매기준일'] == yday.isoformat() else m * 7 / 30, m]
-    s['재고'] = {'일시': now().date().isoformat(), '옵션': new}
+    s['재고'] = {'일시': box['at'].date().isoformat(), '옵션': new}
 
 
 def refresh_cost(s, _):
@@ -205,10 +226,10 @@ def read_table(p):
         return out
 
 
-def refresh_ads(s, keys):
+def refresh_ads(s, folder):
     used = s.setdefault('광고파일', [])
     bad = []
-    files = [p for p in Path(keys['ads']).iterdir() if p.suffix in ('.xlsx', '.csv')]
+    files = [p for p in Path(folder).iterdir() if p.suffix in ('.xlsx', '.csv')]
     for p in sorted(files, key=lambda p: p.name):
         mark = hashlib.sha256(p.read_bytes()).hexdigest()
         if mark in used:
@@ -238,13 +259,20 @@ def refresh_ads(s, keys):
         raise Stop(f"{', '.join(bad)}은 일별·옵션별 광고 보고서 형식이 아니거나 필름 광고가 없어 넣지 않았습니다.")
 
 
-def refresh(s, keys):
+def refresh(s, folder, box):
     s.setdefault('판매기준일', max(r[0] for r in s['판매']))
-    s['오류'] = {}
-    for title, f in (('원가 시트 확인', refresh_cost), ('광고 보고서 확인', refresh_ads), ('쿠팡 판매 수집 확인', refresh_sales), ('쿠팡 재고 수집 확인', refresh_stock)):
+    old, s['오류'] = s.get('오류', {}), {}
+    steps = [('원가 시트 확인', refresh_cost, None), ('광고 보고서 확인', refresh_ads, folder)]
+    names = ('쿠팡 판매 수집 확인', '쿠팡 재고 수집 확인')
+    if box and box['at'].isoformat() > s.get('수집', ''):
+        s['수집'] = box['at'].isoformat()
+        steps += [(names[0], refresh_sales, box), (names[1], refresh_stock, box)]
+    elif s.get('수집'):         # 새로 온 자료가 없으면 지난 수집의 문제를 그대로 보여 줍니다
+        s['오류'] = {k: v for k, v in old.items() if k in names}
+    for title, f, arg in steps:
         trial = json.loads(json.dumps(s))
         try:
-            f(trial, keys)
+            f(trial, arg)
         except Stop as e:
             s['오류'][title] = str(e)
             if f not in (refresh_cost, refresh_ads):

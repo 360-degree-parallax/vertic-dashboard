@@ -56,7 +56,7 @@ const cls=t=>/품절|긴급|축소|중단/.test(t)?'bad':/검토|먼저|관찰/.
 const st=D.stock,urg=st.filter(r=>/긴급/.test(r[11])),out=st.filter(r=>r[11]=='품절'),A=D.area;
 const ago=k=>Math.round((new Date(S['오늘'])-new Date(S[k]))/864e5),back=(k,n)=>{const d=new Date(S[k]);d.setDate(d.getDate()-n);return d.toISOString().slice(0,10)};
 $('#rng').textContent=` (판매 ${md(back('판매 기준일',29))}~${md(S['판매 기준일'])}, 광고 ${md(back('광고 기준일',29))}~${md(S['광고 기준일'])})`;
-$('#sdsc').textContent=ago('재고 기준일')>0?`${md(S['재고 기준일'])} 재고가 예상 속도로 팔리고 새 입고가 없었다고 본 추정입니다.`:'쿠팡에서 방금 받은 재고입니다. 입고 예정 수량은 포함하지 않습니다.';
+$('#sdsc').textContent=ago('재고 기준일')>0?`${md(S['재고 기준일'])} 재고가 예상 속도로 팔리고 새 입고가 없었다고 본 추정입니다.`:'오늘 쿠팡에서 받은 재고입니다. 입고 예정 수량은 포함하지 않습니다.';
 $('#cmph').textContent=md(D.txt.변경일)+' 가격 인하 전후';$('#cmpn').textContent=D.txt.비교설명;$('#kwn').textContent=D.txt.키워드설명;$('#nvn').textContent=D.txt.네이버설명;
 const T=[];(D.live?.알림||[]).forEach(x=>T.push(['bad','연결',x[0],x[1]]));
 if(urg.length)T.push(['bad','긴급',`${urg.map(name).join(', ')} 발주 확인`,`${urg.map(r=>`${name(r)}는 ${md(r[9])}`).join(', ')}쯤 소진될 것으로 추정됩니다. 발주에 ${S['발주 소요일']}일이 걸립니다.`]);
@@ -67,7 +67,7 @@ A.slice(1).filter(r=>r[5]>=S['판단 최소 광고비']&&r[15]<1.1).forEach(r=>T
 const neg=D.spec.filter(r=>r[9]<=0);if(neg.length)T.push(['warn','손익',`${neg.map(name).join(', ')} 판매가 점검`,'마진계산기 기준으로 광고비를 빼기 전에도 손해입니다.']);
 if(D.price[1][3]<D.price[0][3])T.push(['warn','가격','가격 인하 효과 재검토',`인하 뒤 판매는 ${pc(D.price[1][1]/D.price[0][1]-1)} 늘었지만 하루 매출은 ${pc(1-D.price[1][3]/D.price[0][3])} 줄었습니다.`]);
 D.txt.할일.forEach(x=>T.push(x));
-if(D.live)$('#lv').innerHTML=`<div class="card" style="margin-bottom:14px"><div class="row" style="margin:0"><h3>오늘 쿠팡 판매</h3><strong style="font-size:20px">${f(D.live.오늘[0])}개</strong><span>${f(D.live.오늘[1])}원</span></div></div>`;
+if(D.live)$('#lv').innerHTML=`<div class="card" style="margin-bottom:14px"><div class="row" style="margin:0"><h3>오늘 쿠팡 판매</h3>${D.live.오늘?`<strong style="font-size:20px">${f(D.live.오늘[0])}개</strong><span>${f(D.live.오늘[1])}원</span>`:"<span>오늘 받은 자료가 없습니다</span>"}</div></div>`;
 $('#todo').innerHTML=T.map(t=>`<li><span><span class="tag ${t[0]}">${t[1]}</span></span><div><b>${t[2]}</b><p>${t[3]}</p></div></li>`).join('');
 const tip=$('#tip');function show(e,h){tip.innerHTML=h;tip.style.opacity=1;const w=tip.offsetWidth,x=e.clientX+14;tip.style.left=Math.max(6,x+w>innerWidth-6?e.clientX-w-14:x)+'px';tip.style.top=(e.clientY-14)+'px'}const hide=()=>tip.style.opacity=0;
 const nice=m=>{const p=10**Math.floor(Math.log10(m));return[1,1.5,2,3,4,5,6,8,10].map(x=>x*p).find(x=>x>=m)};

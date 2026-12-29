@@ -1,5 +1,5 @@
 """잠긴 자료를 풀어 갱신하고, 다시 잠가 site/와 state.enc로 내보냅니다. 실행 기록은 공개되므로 숫자나 오류 원문을 출력하지 않습니다."""
-import base64, hashlib, html, json, os, sys, tempfile
+import base64, datetime as dt, hashlib, html, json, os, sys, tempfile
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -21,9 +21,8 @@ def unlock(key, blob):
 
 
 def main():
-    names = {'vendor': 'COUPANG_VENDOR_ID', 'access': 'COUPANG_ACCESS_KEY', 'secret': 'COUPANG_SECRET_KEY'}
-    env = {n: os.environ.get(n, '').strip() for n in (*names.values(), 'PAGE_PASSWORD', 'DATA_KEY')}
-    missing = [n for n in ('PAGE_PASSWORD', 'DATA_KEY') if not env[n]]
+    env = {n: os.environ.get(n, '').strip() for n in ('PAGE_PASSWORD', 'DATA_KEY')}
+    missing = [n for n in env if not env[n]]
     if missing:
         sys.exit('Secrets에 값이 없습니다: ' + ', '.join(missing))
     if len(env['PAGE_PASSWORD']) < 12:
@@ -34,8 +33,13 @@ def main():
         s = json.loads(unlock(dk, (state if state.exists() else ROOT / 'seed.enc').read_bytes()))
     except (ValueError, InvalidTag):
         sys.exit('DATA_KEY가 맞지 않아 자료를 열지 못했습니다.')
-    keys = {k: env[n] for k, n in names.items()}
-    skipped = []
+    skipped, box, inbox = [], None, ROOT / 'inbox.enc'
+    if inbox.exists():
+        try:
+            box = json.loads(unlock(dk, inbox.read_bytes()))
+            box['at'] = dt.datetime.fromisoformat(box['at'])
+        except (ValueError, KeyError, InvalidTag):
+            skipped.append('컴퓨터가 보낸 자료')
     with tempfile.TemporaryDirectory() as tmp:
         for p in sorted((ROOT / 'ads').glob('*.enc')):
             try:
@@ -46,13 +50,14 @@ def main():
                 (Path(tmp) / f'{p.stem}.{kind}').write_bytes(raw[4:])
             except (ValueError, InvalidTag):
                 skipped.append(p.name)
-        keys['ads'] = tmp
-        s = vertic.refresh(s, keys)
-    if not all(keys[k] for k in names):
-        for k in ('쿠팡 판매 수집 확인', '쿠팡 재고 수집 확인'):
-            s['오류'][k] = '깃허브 Secrets에 쿠팡 키 3개가 모두 들어 있는지 확인해 주세요.'
+        s = vertic.refresh(s, tmp, box)
+    age = (vertic.now() - dt.datetime.fromisoformat(s['수집'])).total_seconds() / 3600 if s.get('수집') else None
+    if age is None:
+        s['오류']['쿠팡 자료 수집 확인'] = '아직 컴퓨터에서 받은 쿠팡 자료가 없습니다. 수집 프로그램을 켜 주세요.'
+    elif age > 3:
+        s['오류']['쿠팡 자료 수집 확인'] = f"{f'{age / 24:.0f}일' if age >= 48 else f'{age:.0f}시간'}째 새 자료가 없습니다. 컴퓨터의 수집 프로그램이 켜져 있는지 확인해 주세요."
     if skipped:
-        s['오류']['광고 보고서 잠금 확인'] = f"{', '.join(skipped)}을 열지 못했습니다. 대시보드에서 다시 잠가 올려 주세요."
+        s['오류']['잠근 파일 확인'] = f"열지 못한 파일이 있습니다: {', '.join(skipped)}. 같은 DATA_KEY로 잠갔는지 확인해 주세요."
     s.setdefault('소금', base64.b64encode(os.urandom(16)).decode())
 
     today = vertic.now().date()
@@ -64,7 +69,7 @@ def main():
     if c and c['API'] != c['기존']:
         al.append(['기존 시트와 판매 대조', f"{s['대조시작']}~{s['기존자료끝']} 판매가 API {c['API'][0]:,}개 {c['API'][1]:,}원, 기존 시트 {c['기존'][0]:,}개 {c['기존'][1]:,}원으로 다릅니다."])
     t = s.get('오늘') or ['', 0, 0]
-    d['live'] = {'갱신': s['갱신'], '오늘': t[1:] if t[0] == today.isoformat() else [0, 0], '알림': [[html.escape(a), html.escape(b)] for a, b in al],
+    d['live'] = {'갱신': s['갱신'], '오늘': t[1:] if t[0] == today.isoformat() else None, '알림': [[html.escape(a), html.escape(b)] for a, b in al],
                  '잠금키': env['DATA_KEY'], '올리기': f"https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}/upload/main/ads"}
     page = (ROOT / 'src/page.html').read_text(encoding='utf-8').replace('/*DATA*/null', json.dumps(d, ensure_ascii=False).replace('<', '\\u003c'))
     pk = hashlib.pbkdf2_hmac('sha256', env['PAGE_PASSWORD'].encode(), base64.b64decode(s['소금']), ROUNDS)

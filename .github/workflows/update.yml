@@ -3,6 +3,8 @@ on:
   schedule:
     - cron: '7,37 * * * *'
   workflow_dispatch:
+  repository_dispatch:
+    types: [collected]
   push:
     branches: [main]
 permissions:
@@ -27,16 +29,15 @@ jobs:
       - run: pip install --quiet cryptography==50.0.1
       - name: 지난 자료 가져오기
         run: |
-          if [ -n "$(git ls-remote --heads origin data)" ]; then
-            git fetch --quiet --depth 1 origin data
-            git show FETCH_HEAD:state.enc > state.enc
-          fi
+          for x in data:state inbox:inbox; do
+            if [ -n "$(git ls-remote --heads origin "refs/heads/${x%:*}")" ]; then
+              git fetch --quiet --depth 1 origin "${x%:*}"
+              git show "FETCH_HEAD:${x#*:}.enc" > "${x#*:}.enc"
+            fi
+          done
       - name: 수집하고 잠그기
         run: python src/build.py
         env:
-          COUPANG_VENDOR_ID: ${{ secrets.COUPANG_VENDOR_ID }}
-          COUPANG_ACCESS_KEY: ${{ secrets.COUPANG_ACCESS_KEY }}
-          COUPANG_SECRET_KEY: ${{ secrets.COUPANG_SECRET_KEY }}
           PAGE_PASSWORD: ${{ secrets.PAGE_PASSWORD }}
           DATA_KEY: ${{ secrets.DATA_KEY }}
       - name: 잠근 자료 보관
