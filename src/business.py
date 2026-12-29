@@ -111,7 +111,25 @@ def current(cost, fx, price):
     return [cost[0], (cost[1] * fee + rest) / 1.1, cost[2] * ship / 1.1, price or cost[3]]
 
 
-def payload(s, out=None):
+def by_option(s, option, film, where, P, history):
+    """원가표 이름으로 합친 칸을 옵션 ID마다 다시 나눕니다. 원가는 합친 칸의 것을 그대로 써 합계가 달라지지 않습니다.
+    판매도 재고도 없지만 센터로 오는 중인 옵션은 새 칸으로 넣습니다."""
+    book = s.get('로켓', {}).get('상품표', {})
+    coming = {o for o, *_ in s.get('로켓', {}).get('입고예정', [])} - set(option)
+    keys = sorted(option) + sorted(coming)
+    latest = s['재고기록'][max(s['재고기록'])]
+    rows = []
+    for o in keys:
+        first, _, rest = (book.get(o, ['', ''])[1] or s['상품명'].get(o) or f'이름 없는 옵션 {o}').partition(' ')
+        old = P[option[o]] if o in option else [rest or first, s['사업']['브랜드'].get(first, first), None, None, '']
+        rows.append([*old[:3], latest[o][0] if o in latest else None, old[4]])
+    at = {o: i for i, o in enumerate(keys)}
+    lines = [[d, at[o], v[0]] for d, x in history for o, v in sorted(x.items()) if o in at]
+    return rows, at, {at[o]: c for o, c in where.items() if o in at}, lines
+
+
+def payload(s, out=None, each=False):
+    """each가 참이면 같은 원가를 쓰는 옵션도 합치지 않고 옵션 ID마다 한 칸을 만듭니다."""
     text, master = s['사업'], s.get('정리본', {})
     word = {}
     for k, v in master.items():
@@ -173,6 +191,10 @@ def payload(s, out=None):
         if p and not p[2]:
             p[2], p[4] = [cost, *s['시트']['가정'], price], '추정 원가'
     real, fx = settled(s, P, L, base, option)
+    if each:
+        was = option        # 이름으로 합치던 칸 번호. 예전 상세 링크를 옵션 ID로 바꿀 때 씁니다
+        P, option, film, history = by_option(s, option, film, where, P, sorted(s['재고기록'].items())[-90:])
+        L = [[(r[0] - base) // 3600000, option[r[1]], r[2], round(r[3]), r[4]] for r in s['원장']]
     done, price = (dt.date.fromisoformat(s['판매기준일']) - dt.datetime.fromtimestamp(base / 1000, KST).date()).days, {}
     for days in (28, 10 ** 6):      # 최근 28일 평균 결제 단가, 없으면 전체 기간 평균
         got = {}
@@ -182,7 +204,7 @@ def payload(s, out=None):
                 v[0], v[1] = v[0] + a, v[1] + q
         price = {**{i: round(a / q) for i, (a, q) in got.items() if q}, **price}
     if out is not None:
-        out.update(option=option, film=film, real=real, fx=fx, price=price)
+        out.update(was={option[o]: i for o, i in was.items()} if each else {}, option=option, film=film, real=real, fx=fx, price=price)
     P = [[*p[:2], current(p[2], fx, price.get(i)), *p[3:], p[2]] for i, p in enumerate(P)]
     return {'fx': fx, 'P': P, 'L': L, 'ad': s.get('광고전체', []), 'base': base, 'now': int(dt.datetime.fromisoformat(s['수집']).timestamp() * 1000) if s.get('수집') else s['원장'][-1][0],
             'shop': text['상호'], 'cut': CUT, 'plan': text['기획'], 'sh': history, 'adday': text['광고일계'], 'exp': PROMO,
@@ -206,10 +228,10 @@ def tables(s):
     return out + s['사업']['보관표']
 
 
-def ops(s):
-    """운영 화면 자료. 전체 상품을 같은 계산으로 보고, 필름은 규격 코드를 함께 답니다."""
+def ops(s, each=False):
+    """운영 화면 자료. 전체 상품을 같은 계산으로 보고, 필름은 규격 코드를 함께 답니다. each가 참이면 옵션 ID마다 한 칸입니다."""
     m = {}
-    x = payload(s, m)
+    x = payload(s, m, each)
     text, sheet, side, base = s['사업'], s.get('시트', {}), m['option'], x['base']
     day = lambda d: (dt.date.fromisoformat(d) - dt.datetime.fromtimestamp(base / 1000, KST).date()).days
     num = lambda d: f'{str(d)[:4]}-{str(d)[4:6]}-{str(d)[6:8]}'
@@ -228,6 +250,19 @@ def ops(s):
                       'cost': [p['원가'], p['수수료율'], p['그로스비'], p['계산판매가']] if p else fin, 'how': '정리본' if fin and how not in ('시트 원가', '추정 원가') or p else how if fin else ''})
     for i, p in enumerate(specs):
         p['raw'], p['cost'] = p['cost'], current(p['cost'], m['fx'], m['price'].get(i))
+    if each:
+        origin, named = s.get('로켓', {}).get('상품표', {}), {o: n for d in (sheet.get('이름', {}), s['상품명']) for o, n in d.items() if n}
+        for o, i in side.items():       # 이름은 쿠팡 원문, 원가표에서 온 짧은 이름은 검색에만 쓰는 별칭입니다
+            pid, pname, item, sku, grade, shown = origin.get(o) or ['', named.get(o, ''), '', '', '', '']
+            specs[i].update(id=o, pid=pid, pn=pname or named.get(o, ''), on=item, sku=sku, gr=grade, nid=shown, al=specs[i]['l'], oi=m['was'].get(i))
+        sold = {}
+        for _, i, q, *_ in x['L']:
+            sold[i] = sold.get(i, 0) + q
+        for c in set(m['film'].values()):       # 발주표는 규격 코드로 적으므로 가장 많이 팔린 옵션 하나에만 잇습니다
+            same = [i for i, k in m['film'].items() if k == c]
+            home[s['규격'][c]['코드']] = max(same, key=lambda i: (specs[i]['gr'] in ('', 'NEW'), sold.get(i, 0)))
+        for i, p in enumerate(specs):
+            p['main'] = not p['c'] or home.get(p['c']) == i
     lines = [[h, i, q, a, n] for h, i, q, a, n in x['L']]
     # 광고: 시트의 전체 상품 광고 + 그 뒤에 PC 폴더로 들어온 필름 광고
     ads, have = {}, {r[0] for r in sheet.get('광고', [])}
@@ -237,6 +272,10 @@ def ops(s):
             z = ads.setdefault((day(d), at(o), where), [0] * 7)
             for j in range(7):
                 z[j] += v[j]
+    lost = {}
+    for d, o, _, v in rows:
+        if at(o) is None and v[2]:
+            lost[day(d)] = lost.get(day(d), 0) + v[2]
     history = []
     for d, v in sorted(s['재고기록'].items()):
         got = {}
@@ -352,7 +391,7 @@ def ops(s):
                 best[side[o]] = (rank, [side[o], list_, sale, min(less) if less else sale, on])
     more = {'price': [v for _, v in sorted(best.values(), key=lambda v: v[1][0])], 'coupon': [[*c[:5], sorted({side[o] for o in c[5] if o in side}), len(c[5])] for c in got('쿠폰', [])],
             'pay': got('지급', {}), 'ask': [[day(d), side.get(o), *z] for d, o, *z in got('문의', [])], 'at': {k: later[k]['때'] for k in ('판매가', '쿠폰', '지급', '문의') if k in later}, 'bad': later.get('오류', {})}
-    return {'adr': last[4] / last[0] if last and last[0] else 0, 'age': [[i, *v] for i, v in sorted(age.items())], 'eta': [[side[o], day(d), q] for o, d, q in r_.get('입고예정', []) if o in side], 'soon': [[s['상품명'].get(o) or '이름 없는 상품', day(d), q] for o, d, q in r_.get('입고예정', []) if o not in side], 'bill': [[day(d), v] for d, v in r_.get('광고일', {}).items()], 'order': {**order, '대기': [[side.get(o), n, q, k, day(d), ok] for o, n, q, k, d, ok in order['대기']]} if order else None,
+    return {'adlost': [[d, v] for d, v in sorted(lost.items())], 'adr': last[4] / last[0] if last and last[0] else 0, 'age': [[i, *v] for i, v in sorted(age.items())], 'eta': [[side[o], day(d), q] for o, d, q in r_.get('입고예정', []) if o in side], 'soon': [[s['상품명'].get(o) or '이름 없는 상품', day(d), q] for o, d, q in r_.get('입고예정', []) if o not in side], 'bill': [[day(d), v] for d, v in r_.get('광고일', {}).items()], 'order': {**order, '대기': [[side.get(o), n, q, k, day(d), ok] for o, n, q, k, d, ok in order['대기']]} if order else None,
             'fx': m['fx'], 'promo': PROMO, 'real': real, 'refund': [[k, i, *v] for (k, i), v in sorted(refund.items())], 'realDay': r_.get('기준일', ''), 'more': more, 'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
             'ads': [[*k, *v] for k, v in sorted(ads.items())], 'check': [[i, said[i], thirty.get(i, 0)] for i in sorted(said)], 'part': [], 'month': month, 'cut': cut,
             'cn': po, 'back': [[i, *v] for i, v in sorted(returned.items())], 'backDay': sheet.get('기준일', ''), 'kw': [[r[0], r[1], r[9], r[10]] for r in s['키워드']],
