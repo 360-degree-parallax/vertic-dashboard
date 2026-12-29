@@ -43,6 +43,13 @@ class Sheet(unittest.TestCase):
         self.assertEqual((P[1][2][0], P[2][2]), (1, None))
 
 
+class Cost(unittest.TestCase):
+    def test_위안화가_있으면_400을_곱한다(self):
+        self.assertEqual(vertic.landed(' ¥ 19.5 ', 6825), 7800)
+        self.assertEqual(vertic.landed('¥ 1,019.5', 1), 407800)
+        self.assertEqual([vertic.landed(x, 750) for x in ('', '¥ 0', '3개 5위안')], [750] * 3)
+
+
 class Past(unittest.TestCase):
     def state(self):
         return {'원장': [[T('2026-09-24', 15), '11', 1, 10000, 1], [T('2026-09-25', 9), '11', 2, 20000, 1]], '상품명': {'11': '지금 이름'}}

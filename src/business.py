@@ -4,7 +4,7 @@ import re
 
 import files
 import book
-from vertic import KST, Stop
+from vertic import KST, Stop, landed
 
 norm = lambda x: re.sub(r'[\s,·ㅣ|]+', '', x)
 
@@ -31,6 +31,7 @@ def read_master(s, rows):
             continue
         key += '|' + norm(r[word])          # 2차 사입 행은 상품키가 1차와 같아 이름까지 붙여 구분합니다
         cost, gros, price = (num(r[col[c]]) for c in ('원가', '그로스 수수료', '판매가'))
+        cost = landed(r[col['위안화']] if '위안화' in col else '', cost)
         fee = round(num(r[col['판매 수수료']]) / 100, 5)
         ok = 0 < cost < 1e6 and 0 <= gros < 1e5 and price > 0 and 0 < fee < .3
         out[key] = [r[word].strip()] + ([cost, fee, gros, price] if ok else [])

@@ -206,6 +206,15 @@ def refresh_stock(s, box):
     s['재고'] = {'일시': box['at'].date().isoformat(), '옵션': new}
 
 
+CNY = 400       # 원가 = 위안화 × 400원. 운송비와 관세까지 넣은 어림값입니다
+
+
+def landed(yuan, won):
+    """정리본의 위안화 칸이 있으면 위안화 × 400, 비어 있으면 적힌 원가"""
+    y = re.fullmatch(r'\D*(\d+(?:\.\d+)?)\D*', yuan.replace(',', ''))
+    return round(float(y[1]) * CNY, 1) if y and float(y[1]) > 0 else won
+
+
 def refresh_cost(s, _):
     try:
         with urllib.request.urlopen(s['원가시트'], timeout=60) as r:
@@ -229,7 +238,7 @@ def refresh_cost(s, _):
     for p in s['규격']:
         try:
             [r] = found[p['계산기이름']]
-            v = {'원가': num(r[col['원가']]), '그로스비': num(r[col['그로스 수수료']]), '계산판매가': num(r[col['판매가']]),
+            v = {'원가': landed(r[col['위안화']] if '위안화' in col else '', num(r[col['원가']])), '그로스비': num(r[col['그로스 수수료']]), '계산판매가': num(r[col['판매가']]),
                  '수수료율': round(num(r[col['판매 수수료']]) / 100, 5)}
             assert 0 < v['원가'] < 100000 and 0 < v['그로스비'] < 50000 and 0 < v['계산판매가'] and 0 < v['수수료율'] < .3
             new[p['코드']] = v
