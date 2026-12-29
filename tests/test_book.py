@@ -53,7 +53,7 @@ class Cost(unittest.TestCase):
 class Cancel(unittest.TestCase):
     def test_두_화면의_취소율이_같다(self):
         import business
-        page = (Path(vertic.__file__).parent / 'ops.html').read_text()
+        page = (Path(vertic.__file__).parent / 'model.js').read_text()
         self.assertIn('CR=500/3500', page)
         self.assertEqual(business.CUT, 500 / 3500)
 

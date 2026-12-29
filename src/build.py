@@ -97,12 +97,13 @@ def main():
     d['live'] = {'갱신': s['갱신'], '오늘': t[1:] if t[0] == today.isoformat() else None, '알림': [[html.escape(a), html.escape(b)] for a, b in al],
                  '잠금키': env['DATA_KEY'], '올리기': f"https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}/upload/main/ads"}
     whole = {**business.payload(s), '알림': d['live']['알림'], '갱신': s['갱신'], 'nv': d['nv'], 'nvnote': d['txt']['네이버설명']}
+    desk = business.ops(s)
     pk = hashlib.pbkdf2_hmac('sha256', env['PAGE_PASSWORD'].encode(), base64.b64decode(s['소금']), ROUNDS)
     gate = (ROOT / 'src/lock.html').read_text(encoding='utf-8').replace('SALT', s['소금']).replace('ROUNDS', str(ROUNDS))
-    for folder, source, data in (('site', 'home.html', whole), ('site/ops', 'ops.html', business.ops(s)), ('site/film', 'page.html', d)):
+    for folder, source, data in (('site', 'one.html', desk), ('site/all', 'home.html', whole), ('site/ops', 'ops.html', desk), ('site/film', 'page.html', d)):
         out = ROOT / folder
         out.mkdir(exist_ok=True)
-        page = (ROOT / 'src' / source).read_text(encoding='utf-8').replace('/*METRICS*/', (ROOT / 'src/metrics.js').read_text(encoding='utf-8')).replace('/*DATA*/null', json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c'))
+        page = (ROOT / 'src' / source).read_text(encoding='utf-8').replace('/*METRICS*/', (ROOT / 'src/metrics.js').read_text(encoding='utf-8')).replace('/*MODEL*/', (ROOT / 'src/model.js').read_text(encoding='utf-8')).replace('/*DATA*/null', json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c'))
         (out / 'index.html').write_text(gate, encoding='utf-8')
         (out / 'data.enc').write_bytes(lock(pk, page.encode()))
     shutil.copy(ROOT / 'src/font.woff2', ROOT / 'site/font.woff2')
