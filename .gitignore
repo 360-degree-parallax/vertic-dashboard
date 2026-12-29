@@ -1,0 +1,6 @@
+site/
+state.enc
+__pycache__/
+*.xlsx
+*.csv
+vertic_data.json

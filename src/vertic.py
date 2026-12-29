@@ -1,0 +1,361 @@
+"""쿠팡 판매·재고와 원가 시트를 읽어 대시보드 자료를 계산합니다. 쿠팡에는 조회 요청만 보냅니다."""
+import csv, datetime as dt, hashlib, hmac, io, json, math, os, re, time
+import urllib.error, urllib.parse, urllib.request, zipfile
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from pathlib import Path
+
+API = os.environ.get('VERTIC_API', 'https://api-gateway.coupang.com')
+GAP = float(os.environ.get('VERTIC_GAP', '1.3'))
+KST = dt.timezone(dt.timedelta(hours=9))
+now = lambda: dt.datetime.now(KST)
+D = dt.date.fromisoformat
+
+
+class Stop(Exception):
+    pass
+
+
+# ---------- 쿠팡 API
+def authorization(keys, method, path, query, stamp=None):
+    stamp = stamp or dt.datetime.now(dt.timezone.utc).strftime('%y%m%dT%H%M%SZ')
+    sig = hmac.new(keys['secret'].encode(), (stamp + method + path + query).encode(), hashlib.sha256).hexdigest()
+    return f"CEA algorithm=HmacSHA256, access-key={keys['access']}, signed-date={stamp}, signature={sig}"
+
+
+def call(keys, path, params):
+    query = urllib.parse.urlencode(params)
+    for n in range(5):
+        req = urllib.request.Request(API + path + ('?' + query if query else ''), headers={
+            'Authorization': authorization(keys, 'GET', path, query), 'X-Requested-By': keys['vendor'],
+            'Content-Type': 'application/json', 'X-EXTENDED-TIMEOUT': '90000'})
+        try:
+            with urllib.request.urlopen(req, timeout=100) as r:
+                body = json.loads(r.read().decode())
+            if str(body.get('code', 'SUCCESS')) not in ('SUCCESS', '200') or not isinstance(body.get('data'), list):
+                raise Stop(f"쿠팡 응답 오류: {body.get('code')} {str(body.get('message'))[:200]}")
+            return body
+        except urllib.error.HTTPError as e:
+            text = e.read().decode(errors='replace')[:200]
+            if e.code != 429 and e.code < 500:
+                hint = ' WING의 API 키와 등록한 IP 주소를 확인해 주세요.' if e.code in (401, 403) else ''
+                raise Stop(f'쿠팡이 요청을 거절했습니다(HTTP {e.code}).{hint} {text}')
+            err = f'HTTP {e.code}'
+        except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as e:
+            err = str(e)
+        time.sleep((n + 1) * GAP)
+    raise Stop(f'쿠팡에 연결하지 못했습니다: {err}')
+
+
+def pages(keys, name, params):
+    path = f"/v2/providers/rg_open_api/apis/api/v1/vendors/{keys['vendor']}/rg/{name}"
+    token, seen, rows = None, set(), []
+    while True:
+        body = call(keys, path, {**params, **({'nextToken': token} if token else {})})
+        rows += body['data']
+        token = body.get('nextToken')
+        if not token:
+            return rows
+        if token in seen or len(seen) > 500:
+            raise Stop('쿠팡 목록을 끝까지 받지 못했습니다.')
+        seen.add(token)
+        time.sleep(GAP)
+
+
+def money(x):
+    if isinstance(x, dict):
+        x = x.get('units', x.get('amount'))
+    return int(float(str(x).replace(',', '')))
+
+
+def orders(keys, start, end, options):
+    """결제일(한국 시간) start~end의 필름 판매. {날짜: {옵션: [수량, 금액]}}, 연결 안 된 필름 옵션"""
+    out, new, done, a = defaultdict(lambda: defaultdict(lambda: [0, 0])), {}, set(), start
+    while a <= end:
+        b = min(a + dt.timedelta(days=27), end)
+        # 종료일 포함 여부에 상관없도록 하루 넉넉하게 받고 결제 시각으로 다시 거릅니다
+        for o in pages(keys, 'orders', {'paidDateFrom': f'{a:%Y%m%d}', 'paidDateTo': f'{b + dt.timedelta(days=1):%Y%m%d}'}):
+            if o['orderId'] in done:
+                continue
+            day = dt.datetime.fromtimestamp(int(o['paidAt']) / 1000, KST).date()
+            if not start <= day <= end:
+                continue
+            done.add(o['orderId'])
+            for i in o.get('orderItems') or []:
+                oid, q = str(i['vendorItemId']), int(i['salesQuantity'])
+                if oid in options:
+                    x = out[day.isoformat()][oid]
+                    x[0] += q
+                    x[1] += q * money(i['unitSalesPrice'])
+                elif '사생활' in str(i.get('productName')) and '노트북' in str(i.get('productName')):
+                    new[oid] = str(i['productName'])
+        a = b + dt.timedelta(days=1)
+        time.sleep(GAP)
+    return out, new
+
+
+# ---------- 갱신
+def refresh_sales(s, keys):
+    SEED_END, CHECK_FROM = s['기존자료끝'], s['대조시작']     # SEED_END까지는 기존 판매 자료를 그대로 둡니다
+    today = now().date()
+    yday = today - dt.timedelta(days=1)
+    start = max(D(SEED_END) + dt.timedelta(days=1), min(D(s['판매기준일']) + dt.timedelta(days=1), today - dt.timedelta(days=3)))
+    if '대조' not in s:
+        got, _ = orders(keys, D(CHECK_FROM), D(SEED_END), s['옵션'])
+        api = [sum(v[k] for d in got.values() for v in d.values()) for k in (0, 1)]
+        old = [sum(r[k] for r in s['판매'] if CHECK_FROM <= r[0] <= SEED_END) for k in (2, 3)]
+        s['대조'] = {'API': api, '기존': old}
+    got, new = orders(keys, start, today, s['옵션'])
+    lo, hi = start.isoformat(), yday.isoformat()
+    kept = [r for r in s['판매'] if not lo <= r[0] <= hi]
+    fresh = [[d, int(o), v[0], v[1]] for d, x in sorted(got.items()) if d <= hi for o, v in x.items()]
+    if not fresh and len(kept) < len(s['판매']):
+        raise Stop('이미 받은 날짜의 판매가 0건으로 와서 기존 자료를 지키고 멈췄습니다.')
+    s['판매'], s['판매기준일'], s['새옵션'] = kept + fresh, hi, new
+    t = got.get(today.isoformat(), {})
+    s['오늘'] = [today.isoformat(), sum(v[0] for v in t.values()), sum(v[1] for v in t.values())]
+
+
+def refresh_stock(s, keys):
+    got = {str(r['vendorItemId']): r for r in pages(keys, 'inventory/summaries', {})}
+    known = [o for o in s['옵션'] if o in got]
+    if len(known) < len(s['옵션']) / 2:
+        raise Stop(f"재고 목록에 필름 옵션이 {len(known)}개뿐이라 기존 자료를 지키고 멈췄습니다.")
+    yday = now().date() - dt.timedelta(days=1)
+    week = defaultdict(int)
+    for d, o, q, _ in s['판매']:
+        if D(d) > yday - dt.timedelta(days=7):
+            week[str(o)] += q
+    new = {}
+    for o in s['옵션']:
+        r = got.get(o, {})
+        m = int((r.get('salesCountMap') or {}).get('SALES_COUNT_LAST_THIRTY_DAYS') or 0)
+        q = int((r.get('inventoryDetails') or {}).get('totalOrderableQuantity') or 0)
+        new[o] = [q, week[o] if s['판매기준일'] == yday.isoformat() else m * 7 / 30, m]
+    s['재고'] = {'일시': now().date().isoformat(), '옵션': new}
+
+
+def refresh_cost(s, _):
+    try:
+        with urllib.request.urlopen(s['원가시트'], timeout=60) as r:
+            rows = list(csv.reader(io.StringIO(r.read().decode('utf-8-sig'))))
+    except (OSError, csv.Error):
+        raise Stop('마진계산기 시트에 접속하지 못해 이전 원가를 쓰고 있습니다. 인터넷 연결과 시트 공유 설정을 확인해 주세요.')
+    norm = lambda x: re.sub(r'\s+', ' ', x).strip()
+    head = next((r for r in rows[:10] if '원가' in map(norm, r) and '그로스 수수료' in map(norm, r)), None)
+    if not head:
+        raise Stop('마진계산기 시트를 읽지 못했습니다. 공유 설정이나 열 이름을 확인해 주세요.')
+    col = {norm(c): i for i, c in reversed(list(enumerate(head)))}
+    num = lambda x: float(re.sub(r'[^\d.\-]', '', x))
+    found = defaultdict(list)
+    for r in rows:
+        if len(r) > col['판매가']:
+            for name in {norm(x) for x in r[:col['원가']]} - {''}:       # 상품명 열은 머리글과 어긋나 있어 앞쪽 칸 전체에서 찾습니다
+                found[name].append(r)
+    new, bad = {}, []
+    for p in s['규격']:
+        try:
+            [r] = found[p['계산기이름']]
+            v = {'원가': num(r[col['원가']]), '그로스비': num(r[col['그로스 수수료']]), '계산판매가': num(r[col['판매가']]),
+                 '수수료율': round(num(r[col['판매 수수료']]) / 100, 5)}
+            assert 0 < v['원가'] < 100000 and 0 < v['그로스비'] < 50000 and 0 < v['계산판매가'] and 0 < v['수수료율'] < .3
+            new[p['코드']] = v
+        except (ValueError, AssertionError):
+            bad.append(p['규격'])
+    for p in s['규격']:
+        p.update(new.get(p['코드'], {}))
+    if bad:
+        raise Stop(f"{', '.join(bad)} 원가를 읽지 못해 이전 값을 쓰고 있습니다.")
+
+
+AD = ['날짜', '광고집행 옵션ID', '광고 노출 지면', '광고전환매출발생 옵션ID', '노출수', '클릭수', '광고비',
+      '총 판매수량(1일)', '총 전환매출액(1일)', '총 판매수량(14일)', '총 전환매출액(14일)']
+
+
+def read_table(p):
+    if p.suffix.lower() == '.csv':
+        raw = p.read_bytes()
+        try:
+            text = raw.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            text = raw.decode('cp949')
+        return list(csv.reader(io.StringIO(text)))
+    n = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+    with zipfile.ZipFile(p) as z:
+        shared = [''.join(t.text or '' for t in i.iter(n + 't')) for i in ET.fromstring(z.read('xl/sharedStrings.xml'))] if 'xl/sharedStrings.xml' in z.namelist() else []
+        sheet = sorted(x for x in z.namelist() if re.fullmatch(r'xl/worksheets/sheet\d+\.xml', x))[0]
+        out = []
+        for r in ET.fromstring(z.read(sheet)).iter(n + 'row'):
+            row = []
+            for k, c in enumerate(r.iter(n + 'c')):
+                ref = re.match(r'[A-Z]+', c.get('r', ''))
+                if ref:
+                    k = 0
+                    for ch in ref[0]:
+                        k = k * 26 + ord(ch) - 64
+                    k -= 1
+                v = c.find(n + 'v')
+                v = ''.join(t.text or '' for t in c.iter(n + 't')) if c.get('t') == 'inlineStr' else ('' if v is None else v.text or '')
+                row += [''] * (k + 1 - len(row))
+                row[k] = shared[int(v)] if c.get('t') == 's' and v else v
+            out.append(row)
+        return out
+
+
+def refresh_ads(s, keys):
+    used = s.setdefault('광고파일', [])
+    bad = []
+    files = [p for p in Path(keys['ads']).iterdir() if p.suffix in ('.xlsx', '.csv')]
+    for p in sorted(files, key=lambda p: p.name):
+        mark = hashlib.sha256(p.read_bytes()).hexdigest()
+        if mark in used:
+            continue
+        try:
+            t = read_table(p)
+            h = next(i for i, r in enumerate(t[:15]) if set(AD) <= {x.strip() for x in r})
+            ix = [[x.strip() for x in t[h]].index(a) for a in AD]
+            num = lambda x: float(str(x).replace(',', '') or 0) if str(x).strip() != '-' else 0
+            rows, days = [], set()
+            for r in t[h + 1:]:
+                v = [r[i] if i < len(r) else '' for i in ix]
+                if not v[0]:
+                    continue
+                day = int(re.sub(r'\D', '', v[0].split('.0')[0])[:8])
+                D(f'{day // 10000}-{day // 100 % 100:02}-{day % 100:02}')
+                days.add(day)
+                if v[1] and str(int(num(v[1]))) in s['옵션']:
+                    rows.append([day, int(num(v[1])), v[2], int(num(v[3])) if v[3] else 0] + [num(x) for x in v[4:]])
+            if not rows:
+                raise ValueError
+            s['광고'] = [r for r in s['광고'] if not min(days) <= r[0] <= max(days)] + rows
+            used.append(mark)
+        except (StopIteration, ValueError, KeyError, IndexError, zipfile.BadZipFile, ET.ParseError):
+            bad.append(p.name)
+    if bad:
+        raise Stop(f"{', '.join(bad)}은 일별·옵션별 광고 보고서 형식이 아니거나 필름 광고가 없어 넣지 않았습니다.")
+
+
+def refresh(s, keys):
+    s.setdefault('판매기준일', max(r[0] for r in s['판매']))
+    s['오류'] = {}
+    for title, f in (('원가 시트 확인', refresh_cost), ('광고 보고서 확인', refresh_ads), ('쿠팡 판매 수집 확인', refresh_sales), ('쿠팡 재고 수집 확인', refresh_stock)):
+        trial = json.loads(json.dumps(s))
+        try:
+            f(trial, keys)
+        except Stop as e:
+            s['오류'][title] = str(e)
+            if f not in (refresh_cost, refresh_ads):
+                continue        # 판매·재고는 끝까지 받지 못하면 통째로 버립니다
+        except Exception as e:
+            s['오류'][title] = f'예상과 다른 자료를 받았습니다({type(e).__name__}: {e}).'
+            continue
+        trial['오류'] = s['오류']
+        s = trial
+    t = now()
+    s['갱신'] = f'{t.month}월 {t.day}일 {t:%H:%M}'
+    return s
+
+
+# ---------- 계산
+def compute(s, today):
+    c = s['설정']
+    vat, win = 1 + c['부가세'], c['분석 기간']
+    sd = D(s.get('판매기준일') or max(r[0] for r in s['판매']))
+    x = max(r[0] for r in s['광고'])
+    ad = dt.date(x // 10000, x // 100 % 100, x % 100)
+    idt = D(s['재고']['일시'])
+    opt, sp = s['옵션'], s['규격']
+    ago = lambda d, n: (d - dt.timedelta(days=n)).isoformat()
+    up = lambda v, n=0: math.ceil(round(v * 10 ** n, 9)) / 10 ** n
+    won = lambda v: f'{math.floor(v + .5):,}'
+    ret = defaultdict(lambda: [0, 0])
+    for _, k, n, r in s['반품']:
+        ret[k][0] += n
+        ret[k][1] += r
+    rate = sum(v[1] for v in ret.values()) / sum(v[0] for v in ret.values())
+
+    def total(lo, hi, spec=None):      # lo < 날짜 <= hi
+        rs = [r for r in s['판매'] if lo < r[0] <= hi and (spec is None or opt[str(r[1])] == spec)]
+        return [sum(r[2] for r in rs), sum(r[3] for r in rs)]
+    e = sd.isoformat()
+    cur, prev = total(ago(sd, win), e), total(ago(sd, 2 * win), ago(sd, win))
+    asp = cur[1] / cur[0] if cur[0] else 0
+    st = {**c, '판매 기준일': e, '광고 기준일': ad.isoformat(), '재고 기준일': idt.isoformat(), '오늘': today.isoformat(), '반품·취소율': rate, '현재 평균 판매가': asp}
+
+    spec, stock, unit, left = [], [], {}, {}
+    for p in sp:
+        k, price = p['코드'], p['계산판매가']
+        fee, ship, cost = price * p['수수료율'] * vat, p['그로스비'] * vat, p['원가']
+        g = price - fee - ship - cost
+        unit[k] = g * (1 - rate) - rate * c['반품 1건당 추가 손실']
+        nv = p['네이버가']
+        nc = cost + c['네이버 배송비 가정'] + c['네이버 포장비 가정'] + nv * c['네이버 수수료 가정'] if nv else None
+        spec.append([k, p['기기'], p['규격'], p['실측'], p['등록가'], price, fee, ship, cost, g, g / price, '광고 불가' if g <= 0 else price * vat / g, unit[k],
+                     total(ago(sd, win), e, k)[0], None] + ([nv, nc, nv - nc, (nv - nc) / nv, nv / (nv - nc)] if nv else ['미판매'] + [None] * 4))
+        q, w, m = (sum(v[i] for o, v in s['재고']['옵션'].items() if opt[o] == k) for i in range(3))
+        h = .6 * w / 7 + .4 * m / 30
+        d = max(0, q / h - (today - idt).days) if h else None
+        left[k] = 999 if d is None else d
+        lead = c['발주 소요일']
+        stock.append([k, p['기기'], p['규격'], q, 0, w, m, h, d, (idt + dt.timedelta(days=int(q / h))).isoformat() if h else None, up(max(0, h * (c['목표 재고'] - (d or 0)))),
+                      '판매 없음' if not h else '품절' if d <= 1 else '긴급 발주' if d < lead else '발주 검토' if d < lead + c['안전재고'] else '과잉' if d > 90 else '정상'])
+
+    A, edge = [], ad - dt.timedelta(days=c['전환 잠정기간'])
+    for r in s['광고']:
+        if str(r[1]) in opt:
+            d = dt.date(r[0] // 10000, r[0] // 100 % 100, r[0] % 100)
+            q, amt = (r[7], r[8]) if d > edge else (r[9], r[10])
+            A.append((d, r[1], r[2], r[4], r[5], r[6], q, amt, q * unit.get(opt.get(str(r[3])), 0)))
+
+    def judge(oid, label, area, rs, room):
+        n, k, f, j, a, m = (sum(r[i] for r in rs) for i in range(3, 9))
+        cost = f * vat
+        p = m / cost if f else None
+        if not f: v, why = '집행 없음', '기간 안에 광고비가 없습니다'
+        elif not j and f >= c['판단 최소 광고비']: v, why = '중단 검토', f'광고비 {won(f)}원에 주문 0건. 광고 끄기 검토'
+        elif k < c['판단 최소 클릭수'] or not j: v, why = '데이터 부족', f'클릭 {k:.0f}회·주문 {j:.0f}건으로 판단하기 이릅니다'
+        elif p < c['축소 기준배수'] and f >= c['판단 최소 광고비']: v, why = '축소', f'주문당 {won((cost - m) / j)}원 손해. 예산 축소 또는 목표 ROAS 상향'
+        elif p < c['축소 기준배수']: v, why = '관찰', '손해지만 광고비가 적어 더 지켜봅니다'
+        elif room < c['발주 소요일']: v, why = '재고 먼저', '재고가 발주 소요일보다 짧습니다. 발주 후 광고 조정'
+        elif p >= c['확대 안전배수'] and j >= c['확대 최소 주문수']: v, why = '확대 후보', f'주문당 {won((m - cost) / j)}원 남음. 소폭 증액 후 7일 관찰'
+        else: v, why = '유지', f'주문 {j:.0f}건이라 증액하기 이릅니다' if j < c['확대 최소 주문수'] else '손익분기 근처라 남는 이익이 거의 없습니다' if p < 1.1 else '이익은 나지만 확대 기준에 못 미칩니다'
+        budget = '자료 갱신 후' if (sd - ad).days > c['광고 자료 유효기간'] else {'확대 후보': c['예산 조정 폭'], '축소': -c['예산 조정 폭'], '중단 검토': -1}.get(v, 0)
+        return [oid, label, area, n, k, f, k / n if n else None, f / k if k else None, j / k if k else None, j, a, a / f if f else None, m,
+                cost / j if j else None, m / j if j else None, p, m - cost, v, why, up(asp * j / m * vat * c['확대 안전배수'], 1) if j and m > 0 else None, budget]
+    W = [r for r in A if r[0] > ad - dt.timedelta(days=win)]
+    area = [judge('필름 전체', '필름 전체', n, [r for r in W if n == '전체' or r[2].startswith(n)], 999) for n in ('전체', '검색 영역', '비검색 영역', '오디언스 플러스')]
+    size = {p['코드']: p['규격'] for p in sp}
+    opts = [judge(o, size[opt[str(o)]], '전체', [r for r in W if r[1] == o], left[opt[str(o)]]) for o in sorted({r[1] for r in A})]
+    opts.sort(key=lambda r: -r[5])
+    week = []
+    for i in range(8, -1, -1):
+        a = ad - dt.timedelta(days=i * 7 + 6)
+        rs = [r for r in A if a <= r[0] <= a + dt.timedelta(days=6)]
+        f = sum(r[5] for r in rs)
+        week.append([a.isoformat(), f, sum(r[6] for r in rs), sum(r[8] for r in rs) / (f * vat) if f else 0])
+    price = []
+    for t, a, b in s['가격비교']:
+        q, m = total(ago(D(a), 1), b)
+        n = (D(b) - D(a)).days + 1
+        price.append([t, q / n, m / q, m / n])
+    first = D(min(r[0] for r in s['판매']))
+    days = [(first + dt.timedelta(days=i)).isoformat() for i in range((sd - first).days + 1)]
+    pos = {d: i for i, d in enumerate(days)}
+    daily = {}
+    for d, o, q, m in s['판매']:
+        if d in pos:
+            v = daily.setdefault(opt[str(o)], [[0, 0] for _ in days])[pos[d]]
+            v[0] += q
+            v[1] += m
+    nv = []
+    for k, q in s['네이버계획'].items():
+        r = next(r for r in spec if r[0] == k)
+        nv.append([k, r[2], q, None, None, None, r[8], q * r[8], r[15], r[17], q * r[17], '입고 전'])
+    nv.append(['합계', None, sum(r[2] for r in nv), 0, 0, None, None, sum(r[7] for r in nv), None, None, sum(r[10] for r in nv), None])
+    diff = lambda i: f'직전 {win}일 대비 {cur[i] / prev[i] - 1:+.1%}' if prev[i] else ''
+    sold = sum(r[11] == '품절' for r in stock)
+    t = area[0]
+    kpi = [['30일 판매수', '30일 주문금액', '30일 광고비', '광고 후 이익', '반품·취소율', '발주 필요 규격'],
+           [cur[0], cur[1], t[5], t[16], rate, sum(r[11] in ('품절', '긴급 발주', '발주 검토') for r in stock)],
+           [diff(0), diff(1), f'ROAS {t[11]:.0%}' if t[11] else '', f'여유 배수 {t[15]:.2f}배' if t[15] else '', f"{min(r[0] for r in s['반품'])}~{max(r[0] for r in s['반품'])[5:]}월 자료", f'{len(sp)}개 규격 중 품절 {sold}개']]
+    return dict(set=st, kpi=kpi, days=days, daily=daily, spec=spec, stock=stock, area=area, opt=opts, week=week, price=price, nv=nv, kw=s['키워드'], ret=ret, txt=s['문구'], live=None)

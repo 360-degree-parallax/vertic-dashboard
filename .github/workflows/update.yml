@@ -1,0 +1,56 @@
+name: 대시보드 갱신
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: update
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: pip install --quiet cryptography==50.0.1
+      - name: 지난 자료 가져오기
+        run: |
+          if [ -n "$(git ls-remote --heads origin data)" ]; then
+            git fetch --quiet --depth 1 origin data
+            git show FETCH_HEAD:state.enc > state.enc
+          fi
+      - name: 수집하고 잠그기
+        run: python src/build.py
+        env:
+          COUPANG_VENDOR_ID: ${{ secrets.COUPANG_VENDOR_ID }}
+          COUPANG_ACCESS_KEY: ${{ secrets.COUPANG_ACCESS_KEY }}
+          COUPANG_SECRET_KEY: ${{ secrets.COUPANG_SECRET_KEY }}
+          PAGE_PASSWORD: ${{ secrets.PAGE_PASSWORD }}
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+      - name: 잠근 자료 보관
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --quiet --orphan data-new
+          git rm -r --cached --quiet .
+          git add -f state.enc
+          git commit --quiet -m "잠근 자료 갱신"
+          git push --quiet --force origin data-new:data
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
