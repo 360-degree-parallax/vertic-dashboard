@@ -1,5 +1,5 @@
 """쿠팡 판매·재고와 원가 시트를 읽어 대시보드 자료를 계산합니다. 쿠팡에는 조회 요청만 보냅니다."""
-import csv, datetime as dt, hashlib, hmac, io, json, math, os, re, time
+import csv, datetime as dt, gzip, hashlib, hmac, io, json, math, os, re, time
 import urllib.error, urllib.parse, urllib.request, zipfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -36,7 +36,10 @@ def call(keys, path, params):
                 raise Stop(f"쿠팡 응답 오류: {body.get('code')} {str(body.get('message'))[:200]}")
             return body
         except urllib.error.HTTPError as e:
-            text = e.read().decode(errors='replace')[:200]
+            raw = e.read()
+            if raw[:2] == b'\x1f\x8b':       # 쿠팡은 오류 안내를 압축해서 보낼 때가 있습니다
+                raw = gzip.decompress(raw)
+            text = raw.decode(errors='replace')[:300]
             if e.code != 429 and e.code < 500:
                 hint = ' WING의 API 키와 등록한 IP 주소를 확인해 주세요.' if e.code in (401, 403) else ''
                 raise Stop(f'쿠팡이 요청을 거절했습니다(HTTP {e.code}).{hint} {text}')
