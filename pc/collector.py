@@ -1,5 +1,5 @@
 """쿠팡 판매·재고를 30분마다 조회해 암호화한 뒤 깃허브로 보냅니다. 쿠팡에는 조회 요청만 보냅니다."""
-import base64, getpass, json, os, re, sys, time
+import base64, getpass, hashlib, json, os, re, sys, time
 import urllib.error, urllib.request
 from pathlib import Path
 
@@ -7,12 +7,15 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
+import files
 import vertic
 
 REPO = '360-degree-parallax/vertic-dashboard'
 GITHUB = os.environ.get('VERTIC_GITHUB', 'https://api.github.com')
 KEYS = Path(os.environ.get('VERTIC_KEYS') or Path.home() / '.vertic' / 'collector.json')
 EVERY = 1800
+FOLDER = Path(os.environ.get('VERTIC_FOLDER') or Path.home() / '버틱 자료')
+ORDERS = KEYS.with_name('orders.json')
 
 
 class Setup(Exception):
@@ -43,17 +46,81 @@ def load_state(keys):
         raise Setup('data', 'DATA_KEY가 맞지 않습니다.')
 
 
+class Orders:
+    """주문번호를 가려서 이 컴퓨터에만 쌓습니다. 반품을 원주문에 잇고 정산 주문을 확인할 때만 씁니다."""
+    def __init__(self, keys):
+        self.keys, self.key = keys, keys['data']
+        try:
+            self.x = json.loads(ORDERS.read_text())
+        except (OSError, ValueError):
+            self.x = {'부터': None, '주문': {}}
+
+    def keep(self, o):
+        d = vertic.dt.datetime.fromtimestamp(int(o['paidAt']) / 1000, vertic.KST).date().isoformat()
+        self.x['주문'][files.hide(self.key, o['orderId'], '')] = [d, 0]
+        for i in o.get('orderItems') or []:
+            self.x['주문'][files.hide(self.key, o['orderId'], str(i['vendorItemId']))] = [d, int(i['salesQuantity'])]
+
+    def cover(self, start):
+        """start부터의 주문을 갖추고 있지 않으면 한 번만 더 받습니다."""
+        have = vertic.D(self.x['부터']) if self.x['부터'] else vertic.now().date() + vertic.dt.timedelta(days=1)
+        if start < have:
+            print('주문 연결 자료를 받는 중입니다. 처음 한 번은 몇 분 걸립니다.', flush=True)
+            vertic.fetch_orders(self.keys, start, have - vertic.dt.timedelta(days=1), self.keep)
+            self.x['부터'] = start.isoformat()
+
+    def save(self):
+        ORDERS.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with os.fdopen(os.open(ORDERS, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+            json.dump(self.x, f)
+
+
+def desk(keys, s, book, box):
+    """자료 폴더를 읽습니다. 여기서 문제가 생겨도 판매·재고는 그대로 보냅니다."""
+    today = vertic.now().date()
+    files.prepare(FOLDER)
+    f = s.get('파일', {})
+    known = [[r['표시'], r['버전']] for r in f.get('보고서', [])] + f.get('지난표시', [])
+    if any(p.suffix in ('.xlsx', '.csv') and [hashlib.sha256(p.read_bytes()).hexdigest(), files.VERSION] not in known for p in (FOLDER / '반품').glob('[!~.]*')):
+        try:
+            book.cover(today - vertic.dt.timedelta(days=100))
+        except vertic.Stop as e:
+            print(f'원주문을 받지 못해 반품을 주문에 잇지 못했습니다: {e}', flush=True)
+    box['파일'] = files.scan(FOLDER, known, keys['data'], book.x['주문'])
+    for r in box['파일']['보고서']:
+        print(f"  [{r['종류']}] {r['유형']} {'~'.join(r['기간'])} 읽음" + (f", 검색어 {r['키워드']['상태']}" if r['종류'] == '광고' else ''), flush=True)
+    for kind, name, what, why in box['파일']['결과']:
+        print(f'  [{kind}] {name} {what}: {why}', flush=True)
+    done = s.get('정산확인', {})
+    for [month] in box['파일']['표'].get('정산/확인할달.csv', [])[:3]:
+        if not re.fullmatch(r'20\d\d-(0[1-9]|1[0-2])', month) or month >= today.strftime('%Y-%m') or done.get(month, {}).get('확인', '')[:10] == today.isoformat() or all(done.get(month, {}).get(k, {}).get('응답') == '정상' for k in ('매출내역', '지급내역')):
+            continue
+        try:
+            book.cover(vertic.D(month + '-01') - vertic.dt.timedelta(days=45))
+        except vertic.Stop:
+            continue
+        got = vertic.settlement_check(keys, month, lambda o: files.hide(book.key, o, '') in book.x['주문'])
+        box.setdefault('정산확인', {})[month] = got
+        print(f"  정산 API {month}: " + ', '.join(f"{k} {v['응답']} 원본 {v['원본']}건 일치 {v['로켓그로스 일치']}" for k, v in got.items() if isinstance(v, dict)), flush=True)
+
+
 def collect(keys, s):
     now = vertic.now()
     start = vertic.sales_range(s, now.date())
+    book = Orders(keys)
     box = {'at': now.isoformat(timespec='seconds'), '시작': start.isoformat(), '시작시각': int(vertic.dt.datetime.combine(start, vertic.dt.time(), vertic.KST).timestamp() * 1000), '판매': None, '재고': None, '오류': {}}
-    for name, f in (('판매', lambda: vertic.fetch_orders(keys, start, now.date())), ('재고', lambda: vertic.fetch_stock(keys))):
+    for name, f in (('판매', lambda: vertic.fetch_orders(keys, start, now.date(), book.keep)), ('재고', lambda: vertic.fetch_stock(keys))):
         try:
             box[name] = f()
         except vertic.Stop as e:
             box['오류'][name] = str(e)
         except (KeyError, TypeError, ValueError) as e:
             box['오류'][name] = f'쿠팡이 예상과 다른 형식으로 답했습니다({type(e).__name__}: {e}).'
+    try:
+        desk(keys, s, book, box)
+        book.save()
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f'자료 폴더를 읽지 못했습니다. 판매와 재고는 그대로 보냅니다. ({type(e).__name__})', flush=True)
     return box
 
 
@@ -115,8 +182,14 @@ def once(keys):
 
 
 def main():
+    if '--check' in sys.argv:           # 파일의 열과 검색어 상태만 이 화면에 보여 주고 끝냅니다
+        files.prepare(FOLDER)
+        print(f'자료 폴더: {FOLDER}')
+        print('\n'.join(files.inspect(FOLDER)) or '아직 넣은 보고서가 없습니다.')
+        return
     keys = ask() if '--reset' in sys.argv or not KEYS.exists() else json.loads(KEYS.read_text())
     print('쿠팡 자료를 받는 중입니다. 이 창을 닫으면 수집이 멈춥니다.', flush=True)
+    print(f'보고서와 발주·자금표를 넣는 폴더: {FOLDER}', flush=True)
     while True:
         wait = 300
         try:

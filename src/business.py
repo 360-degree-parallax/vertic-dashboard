@@ -2,6 +2,7 @@
 import datetime as dt
 import re
 
+import files
 from vertic import KST, Stop
 
 norm = lambda x: re.sub(r'[\s,·ㅣ|]+', '', x)
@@ -102,3 +103,83 @@ def tables(s):
            ['필름 반품·취소', '예전 시트', '보관', ['월', '규격', '판매', '취소·반품'], 2, back, *span(back)],
            ['키워드', '예전 시트', '보관', ['키워드', '구분', '한 달 순위', '하루 순위'], 2, [[r[0], r[1], r[9] or '', r[10] or ''] for r in s['키워드']], '', '']]
     return out + s['사업']['보관표']
+
+
+def ops(s):
+    """규격별 운영 화면 자료. 필름 옵션을 규격으로 묶고, 규격을 모르는 필름은 「미연결」로 남깁니다."""
+    text = s['사업']
+    codes = [p['코드'] for p in s['규격']]
+    where = {o: codes.index(c) for o, c in s['옵션'].items() if c in codes}
+    for o, n in s['상품명'].items():
+        if o not in where and n.startswith('버틱') and '사생활' in n and '필름' in n:
+            where[o] = len(codes)
+    base = int(dt.datetime.fromtimestamp(s['원장'][0][0] / 1000, KST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
+    day = lambda x: (dt.date.fromisoformat(x) - dt.datetime.fromtimestamp(base / 1000, KST).date()).days
+    num = lambda x: f'{str(x)[:4]}-{str(x)[4:6]}-{str(x)[6:8]}'
+    lines, whole = {}, {}
+    for ms, o, q, a, n in s['원장']:
+        h = (ms - base) // 3600000
+        whole[h // 24] = whole.get(h // 24, 0) + round(a)
+        if o in where:
+            v = lines.setdefault((h, where[o]), [0, 0, 0])
+            v[0], v[1], v[2] = v[0] + q, v[1] + round(a), v[2] + n
+    ads, total = {}, {}
+    for r in s['광고']:
+        c = s['옵션'].get(str(r[1]))
+        if c in codes:
+            v = ads.setdefault((day(num(r[0])), codes.index(c), files.placement(r[2])), [0] * 7)
+            for i, j in enumerate((4, 5, 6, 7, 8, 9, 10)):
+                v[i] += r[j]
+    for r in s.get('광고전체', []):
+        d = day(num(r[0]))
+        total[d] = total.get(d, 0) + r[2]
+    history = []
+    for d, x in sorted(s['재고기록'].items()):
+        got = {}
+        for o, v in x.items():
+            if o in where:
+                got[where[o]] = got.get(where[o], 0) + v[0]
+        history += [[day(d), i, q] for i, q in sorted(got.items())]
+    visits = {}
+    for r in text['보관표'][0][5]:
+        if r[1] == '버틱' and '사생활' in r[2]:
+            v = visits.setdefault(r[0], [0] * 6)
+            for i in range(6):
+                v[i] += r[3 + i]
+    specs = [{'c': p['코드'], 'l': p['규격'], 'k': 'm' if p['코드'][2] != 'W' else 'w', 'size': p.get('실측') or '', 'cost': [p['원가'], p['수수료율'], p['그로스비'], p['계산판매가']]} for p in s['규격']]
+    specs.append({'c': '미연결', 'l': '미연결 옵션', 'k': 'x', 'size': '', 'cost': None})
+    latest = s['재고기록'][max(s['재고기록'])] if s['재고기록'] else {}
+    f, maybe = s.get('파일', {}), lambda x: day(x) if x else None
+    side = lambda o: where.get(str(o), codes.index(o) if o in codes else None)
+    done = day(s['판매기준일'])
+    thirty = [0] * len(codes)
+    for (h, i), v in lines.items():
+        if i < len(codes) and done - 30 < h // 24 <= done:
+            thirty[i] += v[0]
+    back = []
+    for r in f.get('보고서', []):       # 화면에는 규격 순서로 바꾼 합계만 보냅니다
+        r = {**{k: v for k, v in r.items() if k not in ('표시', '버전')}, '기간': [day(x) for x in r['기간']]}
+        if r['유형'] == '반품':
+            r['줄'] = [[day(d), side(o), why, q, loss] for d, o, why, q, loss in r['줄'] if side(o) is not None or not o]
+            r['연결'] = [[day(p), side(o), a, b, maybe(z), q] for p, o, a, b, z, q in r['연결'] if side(o) is not None]
+        elif r['유형'] == '배송':
+            r['줄'] = [[day(d), side(o), q] for d, o, q in r['줄'] if side(o) is not None]
+        elif r['유형'] == '지급 명세':
+            r['줄'] = [[k, day(d), a] for k, d, a in r['줄']]
+        elif r['종류'] == '광고':
+            r['키워드'] = {**r['키워드'], '줄': r['키워드']['줄'][:300]}
+        back.append(r)
+    tab, ok = f.get('표', {}), s.get('성공', {})
+    desk = {'po': [[x[0], maybe(x[1]), x[2], maybe(x[3]), maybe(x[4]), *x[5:]] for x in tab.get('발주/발주표.csv', [])],
+            'paid': [[x[0], maybe(x[1]), x[2]] for x in tab.get('정산/입금표.csv', [])], 'cash': [[x[0], day(x[1]), *x[2:]] for x in tab.get('자금/자금표.csv', [])]}
+    good = {k: ok.get(k) or (None if f'쿠팡 {k} 수집 확인' in s.get('오류', {}) else s.get('수집')) for k in ('판매', '재고')}
+    return {'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done,
+            'check': [[i, sum(v[2] for o, v in s['재고']['옵션'].items() if where.get(o) == i), thirty[i]] for i in range(len(codes))],
+            'part': sorted({where[o] for o in s['옵션'] if o in where and o not in latest}), 'common': [[day(num(d)), x] for d, x in text['광고일계'].items()],
+            'base': base, 'now': int(dt.datetime.fromisoformat(s['수집']).timestamp() * 1000) if s.get('수집') else s['원장'][-1][0],
+            'specs': specs, 'L': [[h, i, *v, 0] for (h, i), v in sorted(lines.items())], 'rev': sorted(whole.items()), 'sh': history,
+            'ads': [[*k, *v] for k, v in sorted(ads.items())], 'adAll': sorted(total.items()), 'exp': text['체험단율'], 
+            'goal': [x for x in text['목표'] if x[3] != 'nv'], 'set': {k: s['설정'][k] for k in ('전환 잠정기간', '판단 최소 클릭수', '판단 최소 광고비')},
+            'ret': [[m, codes.index(c), a, b] for m, c, a, b in s['반품'] if c in codes], 'visits': sorted([m, *v] for m, v in visits.items()),
+            'events': [[day(s['문구']['변경일']), '가격 인하']] if s.get('문구', {}).get('변경일') else [],
+            'err': [[k, v] for k, v in s.get('오류', {}).items()], 'made': s['갱신']}

@@ -1,7 +1,6 @@
 """쿠팡 판매·재고와 원가 시트를 읽어 대시보드 자료를 계산합니다. 쿠팡에는 조회 요청만 보냅니다."""
 import csv, datetime as dt, gzip, hashlib, hmac, io, json, math, os, re, time
-import urllib.error, urllib.parse, urllib.request, zipfile
-import xml.etree.ElementTree as ET
+import urllib.error, urllib.parse, urllib.request
 from collections import defaultdict
 from pathlib import Path
 
@@ -23,7 +22,7 @@ def authorization(keys, method, path, query, stamp=None):
     return f"CEA algorithm=HmacSHA256, access-key={keys['access']}, signed-date={stamp}, signature={sig}"
 
 
-def call(keys, path, params):
+def call(keys, path, params, any_list=False):
     query = urllib.parse.urlencode(params)
     for n in range(5):
         req = urllib.request.Request(API + path + ('?' + query if query else ''), headers={
@@ -32,6 +31,8 @@ def call(keys, path, params):
         try:
             with urllib.request.urlopen(req, timeout=100) as r:
                 body = json.loads(r.read().decode())
+            if any_list and isinstance(body, list):     # 지급내역은 목록을 바로 줄 때가 있습니다
+                body = {'data': body}
             if str(body.get('code', 'SUCCESS')) not in ('SUCCESS', '200') or not isinstance(body.get('data'), list):
                 raise Stop(f"쿠팡 응답 오류: {body.get('code')} {str(body.get('message'))[:200]}")
             return body
@@ -78,13 +79,15 @@ def sales_range(s, today):
     return start if '대조' in s else D(s['대조시작'])
 
 
-def fetch_orders(keys, start, end):
+def fetch_orders(keys, start, end, keep=None):
     """쿠팡에서 결제일 start~end 주문을 받아 계산에 필요한 값만 남깁니다."""
     out, a = {}, start
     while a <= end:
         b = min(a + dt.timedelta(days=27), end)
         # 쿠팡은 날짜를 세계 표준시로 자르므로 앞뒤로 하루씩 넉넉하게 받고 결제 시각으로 다시 거릅니다
         for o in pages(keys, 'orders', {'paidDateFrom': f'{a - dt.timedelta(days=1):%Y%m%d}', 'paidDateTo': f'{b + dt.timedelta(days=1):%Y%m%d}'}):
+            if keep:                    # 주문번호는 수집하는 컴퓨터 안에서만 씁니다
+                keep(o)
             out[o['orderId']] = [int(o['paidAt']), [[str(i['vendorItemId']), str(i.get('productName')), int(i['salesQuantity']), money(i['unitSalesPrice'])] for i in o.get('orderItems') or []]]
         a = b + dt.timedelta(days=1)
         time.sleep(GAP)
@@ -92,8 +95,12 @@ def fetch_orders(keys, start, end):
 
 
 def fetch_stock(keys):
-    return {str(r['vendorItemId']): [int((r.get('inventoryDetails') or {}).get('totalOrderableQuantity') or 0),
-                                     int((r.get('salesCountMap') or {}).get('SALES_COUNT_LAST_THIRTY_DAYS') or 0)] for r in pages(keys, 'inventory/summaries', {})}
+    out = {}
+    for r in pages(keys, 'inventory/summaries', {}):
+        q = (r.get('inventoryDetails') or {}).get('totalOrderableQuantity')
+        if q is not None:           # 값이 없는 옵션은 0개로 바꾸지 않고 뺍니다. 명시적인 0만 품절입니다
+            out[str(r['vendorItemId'])] = [int(q), int((r.get('salesCountMap') or {}).get('SALES_COUNT_LAST_THIRTY_DAYS') or 0)]
+    return out
 
 
 def orders(rows, start, end, options):
@@ -214,76 +221,86 @@ def refresh_cost(s, _):
         raise Stop(f"{', '.join(bad)} 원가를 읽지 못해 이전 값을 쓰고 있습니다.")
 
 
-AD = ['날짜', '광고집행 옵션ID', '광고 노출 지면', '광고전환매출발생 옵션ID', '노출수', '클릭수', '광고비',
-      '총 판매수량(1일)', '총 전환매출액(1일)', '총 판매수량(14일)', '총 전환매출액(14일)']
-
-
-def read_table(p):
-    if p.suffix.lower() == '.csv':
-        raw = p.read_bytes()
-        try:
-            text = raw.decode('utf-8-sig')
-        except UnicodeDecodeError:
-            text = raw.decode('cp949')
-        return list(csv.reader(io.StringIO(text)))
-    n = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
-    with zipfile.ZipFile(p) as z:
-        shared = [''.join(t.text or '' for t in i.iter(n + 't')) for i in ET.fromstring(z.read('xl/sharedStrings.xml'))] if 'xl/sharedStrings.xml' in z.namelist() else []
-        sheet = sorted(x for x in z.namelist() if re.fullmatch(r'xl/worksheets/sheet\d+\.xml', x))[0]
-        out = []
-        for r in ET.fromstring(z.read(sheet)).iter(n + 'row'):
-            row = []
-            for k, c in enumerate(r.iter(n + 'c')):
-                ref = re.match(r'[A-Z]+', c.get('r', ''))
-                if ref:
-                    k = 0
-                    for ch in ref[0]:
-                        k = k * 26 + ord(ch) - 64
-                    k -= 1
-                v = c.find(n + 'v')
-                v = ''.join(t.text or '' for t in c.iter(n + 't')) if c.get('t') == 'inlineStr' else ('' if v is None else v.text or '')
-                row += [''] * (k + 1 - len(row))
-                row[k] = shared[int(v)] if c.get('t') == 's' and v else v
-            out.append(row)
-        return out
-
-
 def refresh_ads(s, folder):
-    used = s.setdefault('광고파일', [])
-    bad = []
-    files = [p for p in Path(folder).iterdir() if p.suffix in ('.xlsx', '.csv')]
-    for p in sorted(files, key=lambda p: p.name):
+    """저장소에 올린 잠근 광고 보고서. 컴퓨터 폴더에 넣은 파일과 같은 규칙으로 합칩니다."""
+    import files
+    got, bad = [], []
+    for p in sorted((p for p in Path(folder).iterdir() if p.suffix in ('.xlsx', '.csv')), key=lambda p: p.name):
         mark = hashlib.sha256(p.read_bytes()).hexdigest()
-        if mark in used:
+        have = next((x for x in s.get('파일', {}).get('보고서', []) if x['표시'] == mark), None)
+        if have and have['버전'] >= files.VERSION or any(x[0] == mark for x in s.get('파일', {}).get('지난표시', [])):
             continue
-        try:
-            t = read_table(p)
-            h = next(i for i, r in enumerate(t[:15]) if set(AD) <= {x.strip() for x in r})
-            ix = [[x.strip() for x in t[h]].index(a) for a in AD]
-            num = lambda x: float(str(x).replace(',', '') or 0) if str(x).strip() != '-' else 0
-            rows, days, total = [], set(), defaultdict(lambda: [0] * 4)
-            for r in t[h + 1:]:
-                v = [r[i] if i < len(r) else '' for i in ix]
-                if not v[0]:
-                    continue
-                day = int(re.sub(r'\D', '', v[0].split('.0')[0])[:8])
-                D(f'{day // 10000}-{day // 100 % 100:02}-{day % 100:02}')
-                days.add(day)
-                name = s['상품명'].get(str(int(num(v[1]))), '') if v[1] else ''
-                x = total[str(day), s['사업']['브랜드'].get(name.split(' ')[0], name.split(' ')[0]) or '그 밖']
-                for i, c in enumerate(('광고비', '총 전환매출액(14일)', '클릭수', '노출수')):
-                    x[i] += num(v[AD.index(c)])
-                if v[1] and str(int(num(v[1]))) in s['옵션']:
-                    rows.append([day, int(num(v[1])), v[2], int(num(v[3])) if v[3] else 0] + [num(x) for x in v[4:]])
-            if not days:
-                raise ValueError
-            s['광고전체'] = sorted([r for r in s.get('광고전체', []) if not str(min(days)) <= r[0] <= str(max(days))] + [[*k, *map(round, v)] for k, v in total.items()])
-            s['광고'] = [r for r in s['광고'] if not min(days) <= r[0] <= max(days)] + rows
-            used.append(mark)
-        except (StopIteration, ValueError, KeyError, IndexError, zipfile.BadZipFile, ET.ParseError):
+        r = None
+        for _, rows in _sheets(files, p, bad):
+            try:
+                r = files.ads(rows, p.name)
+                break
+            except files.Bad:
+                pass
+        if r:
+            got.append({'종류': '광고', '표시': mark, '버전': files.VERSION, **r})
+        elif p.name not in bad:
             bad.append(p.name)
+    if got:
+        files.merge(s, {'보고서': got, '표': {}, '결과': s.get('파일', {}).get('결과', []) and [x[1:] for x in s['파일']['결과'] if x[3] == '넣지 않음'], 'at': now().isoformat(timespec='minutes')})
     if bad:
-        raise Stop(f"{', '.join(bad)}은 일별·옵션별 광고 보고서 형식이 아니라 넣지 않았습니다.")
+        raise Stop(f"{', '.join(bad)}은 광고 보고서 형식이 아니라 넣지 않았습니다.")
+
+
+def _sheets(files, p, bad):
+    try:
+        return files.read_sheets(p)
+    except files.Bad:
+        bad.append(p.name)
+        return []
+
+
+def refresh_files(s, box):
+    import files
+    files.merge(s, {**box['파일'], 'at': box['at'].isoformat(timespec='minutes')})
+    if box.get('정산확인'):
+        s.setdefault('정산확인', {}).update(box['정산확인'])
+
+
+def settlement_check(keys, month, mine):
+    """정산 API가 로켓그로스를 주는지 건수로만 확인합니다. mine: 그 기간 로켓그로스 주문번호인지 답하는 함수"""
+    first = D(month + '-01')
+    last = (first + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
+    out = {'달': month, '확인': now().isoformat(timespec='minutes')}
+
+    def ask(path, params):
+        rows, token, seen = [], '', set()
+        while True:
+            body = call(keys, path, {**params, 'token': token}) if 'maxPerPage' in params else call(keys, path, params, any_list=True)
+            rows += body['data']
+            token = body.get('nextToken') or ''
+            if 'maxPerPage' not in params or not body.get('hasNext'):
+                return rows, True
+            if not token or token in seen or len(seen) > 500:
+                return rows, False
+            seen.add(token)
+            time.sleep(GAP)
+    for name, path, params in (
+            ('매출내역', '/v2/providers/openapi/apis/api/v1/revenue-history', {'vendorId': keys['vendor'], 'recognitionDateFrom': first.isoformat(), 'recognitionDateTo': last.isoformat(), 'maxPerPage': 50}),
+            ('지급내역', '/v2/providers/marketplace_openapi/apis/api/v1/settlement-histories', {'revenueRecognitionYearMonth': month})):
+        try:
+            rows, done = ask(path, params)
+            r = {'응답': '정상', '끝까지 받음': done, '원본': len(rows)}
+            if name == '매출내역':
+                keep = [x for x in rows if x.get('orderId') and first.isoformat() <= str(x.get('recognitionDate', first))[:10] <= last.isoformat()]
+                r.update({'필터 후': len(keep), '로켓그로스 일치': sum(mine(x['orderId']) for x in keep)})
+            else:
+                keep = [x for x in rows if str(x.get('revenueRecognitionYearMonth', month)) == month]
+                r.update({'필터 후': len(keep), '로켓그로스 일치': None})       # 지급내역에는 주문번호가 없어 배송 방식을 가릴 수 없습니다
+                pay = defaultdict(int)      # 예금주·은행·계좌번호는 여기서 버립니다
+                for x in keep:
+                    pay[{'DONE': '지급 완료', 'SUBJECT': '지급 예정'}.get(x.get('status'), '상태 모름'), str(x.get('settlementDate', ''))[:10]] += money(x.get('finalAmount') or 0)
+                r['지급'] = [[*k, v] for k, v in sorted(pay.items(), key=lambda v: v[0][1])]
+            out[name] = r
+        except Stop as e:
+            code = re.search(r'HTTP (\d+)', str(e))
+            out[name] = {'응답': code[0] if code else '실패', '끝까지 받음': False, '원본': None, '필터 후': None, '로켓그로스 일치': None}
+    return out
 
 
 def refresh(s, folder, box):
@@ -294,6 +311,8 @@ def refresh(s, folder, box):
     if box and box['at'].isoformat() > s.get('수집', ''):
         s['수집'] = box['at'].isoformat()
         steps += [(names[0], refresh_sales, box), (names[1], refresh_stock, box)]
+        if box.get('파일'):
+            steps.insert(1, ('컴퓨터 자료 폴더 확인', refresh_files, box))
     elif s.get('수집'):         # 새로 온 자료가 없으면 지난 수집의 문제를 그대로 보여 줍니다
         s['오류'] = {k: v for k, v in old.items() if k in names}
     for title, f, arg in steps:
@@ -309,6 +328,8 @@ def refresh(s, folder, box):
             continue
         trial['오류'] = s['오류']
         s = trial
+        if f in (refresh_sales, refresh_stock):     # 실패하면 마지막으로 성공한 시각이 그대로 남습니다
+            s.setdefault('성공', {})['판매' if f is refresh_sales else '재고'] = box['at'].isoformat(timespec='seconds')
     t = now()
     s['갱신'] = f'{t.month}월 {t.day}일 {t:%H:%M}'
     return s

@@ -74,6 +74,10 @@ def main():
     al = [[k, v] for k, v in s['오류'].items()]
     if s.get('새옵션'):
         al.append(['연결 안 된 필름 옵션', '판매 합계에서 빠져 있습니다: ' + ', '.join(f'{k} {v}' for k, v in s['새옵션'].items())])
+    recent = (vertic.now() - dt.timedelta(days=3)).isoformat()
+    for when, kind, name, what, why in s.get('파일', {}).get('결과', []):
+        if what in ('검토 필요', '넣지 않음') and when >= recent:
+            al.append([f'{name} {what}', why])
     c = s.get('대조')
     if c and c['API'] != c['기존']:
         al.append(['기존 시트와 판매 대조', f"{s['대조시작']}~{s['기존자료끝']} 판매가 API {c['API'][0]:,}개 {c['API'][1]:,}원, 기존 시트 {c['기존'][0]:,}개 {c['기존'][1]:,}원으로 다릅니다."])
@@ -83,10 +87,10 @@ def main():
     whole = {**business.payload(s), '알림': d['live']['알림'], '갱신': s['갱신'], 'nv': d['nv'], 'nvnote': d['txt']['네이버설명']}
     pk = hashlib.pbkdf2_hmac('sha256', env['PAGE_PASSWORD'].encode(), base64.b64decode(s['소금']), ROUNDS)
     gate = (ROOT / 'src/lock.html').read_text(encoding='utf-8').replace('SALT', s['소금']).replace('ROUNDS', str(ROUNDS))
-    for folder, source, data in (('site', 'home.html', whole), ('site/film', 'page.html', d)):
+    for folder, source, data in (('site', 'home.html', whole), ('site/ops', 'ops.html', business.ops(s)), ('site/film', 'page.html', d)):
         out = ROOT / folder
         out.mkdir(exist_ok=True)
-        page = (ROOT / 'src' / source).read_text(encoding='utf-8').replace('/*DATA*/null', json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c'))
+        page = (ROOT / 'src' / source).read_text(encoding='utf-8').replace('/*METRICS*/', (ROOT / 'src/metrics.js').read_text(encoding='utf-8')).replace('/*DATA*/null', json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c'))
         (out / 'index.html').write_text(gate, encoding='utf-8')
         (out / 'data.enc').write_bytes(lock(pk, page.encode()))
     shutil.copy(ROOT / 'src/font.woff2', ROOT / 'site/font.woff2')

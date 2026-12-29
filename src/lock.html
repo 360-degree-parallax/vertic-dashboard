@@ -6,7 +6,7 @@ form{width:100%;max-width:360px;background:var(--sf);border-radius:14px;padding:
 button{width:100%;height:46px;margin-top:16px;border:0;border-radius:8px;background:#007a4d;color:#fff;font:600 16px inherit;font-family:inherit;cursor:pointer}button:disabled{opacity:.6}#m{margin:12px 0 0;font-size:14px;color:var(--bad);min-height:21px}</style></head>
 <body><form id="f"><h1>운영 대시보드</h1><label for="p">비밀번호</label><input id="p" type="password" autocomplete="current-password" required autofocus><label><input id="r" type="checkbox"> 이 기기에서 계속 열어 두기</label><button id="b">열기</button><p id="m" role="alert"></p></form>
 <script>
-(()=>{const $=i=>document.getElementById(i),b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),N='vk:'+location.pathname.replace(/film\/(index\.html)?$/,'');
+(()=>{const $=i=>document.getElementById(i),b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),N='vk:'+location.pathname.replace(/(film|ops)\/(index\.html)?$/,'');
 async function open_(raw){const res=await fetch('data.enc?'+Date.now(),{cache:'no-store'});if(!res.ok)throw Error('net');const d=new Uint8Array(await res.arrayBuffer()),k=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
  const h=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:d.slice(0,12)},k,d.slice(12)));return()=>{document.open();document.write(h);document.close()}}
 const fail=e=>$('m').textContent=e.name=='OperationError'?'비밀번호가 맞지 않습니다.':'자료를 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.';
