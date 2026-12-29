@@ -27,6 +27,12 @@ class Rocket(unittest.TestCase):
         self.assertEqual((s['시트']['월별']['2026-02'], sorted(s['시트']['월별'])), ('시트 값', ['2026-01', '2026-02']))
 
 
+    def test_낱개_발주를_세트로(self):
+        self.assertEqual(rocket.sets('가상 고데기 정리함 거치대, 3개, 투명', 1800, False), (600, True))
+        self.assertEqual(rocket.sets('가상 모종트레이, 5개', 250, False), (50, False))
+        self.assertEqual(rocket.sets('가상 고데기 정리함, 4개', 240, False), (240, False))
+        self.assertEqual(rocket.sets('가상 필름', 10, True), (10, True))
+
     def test_발주와_보관_기간(self):
         db = sqlite3.connect(':memory:')
         cols = ','.join(f'"보관기간별 판매가능재고 (전일자 기준) {x}"' for x in ('1~30일', '31~45일', '46~60일', '61~120일', '121~180일', '181일+'))

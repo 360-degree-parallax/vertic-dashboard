@@ -29,6 +29,17 @@ def reduce(path, day):
     return out
 
 
+# 중국 발주는 낱개, 쿠팡 판매는 세트인 상품. (이름, 세트 표시, 한 세트 개수, 상품 연결을 사람이 확인했는지)
+SETS = (('고데기 정리함', '3개', 3, True), ('모종트레이', '5개', 5, False))
+
+
+def sets(item, q, ok):
+    for name, mark, size, checked in SETS:
+        if name in item and mark in item:
+            return q // size, ok or checked
+    return q, ok
+
+
 def stock(db):
     """보관 기간, 원가표에 없는 상품의 추정 원가, 중국에서 아직 다 나오지 않은 발주. 발주번호는 넣지 않습니다."""
     n = lambda x: 0 if x in (None, '', '-') else abs(round(float(str(x).replace(',', ''))))
@@ -46,7 +57,7 @@ def stock(db):
             cost[o] = [n(unit), n(price)]
         if sku and (sku not in first or grade == 'NEW'):
             first[sku], sure[sku] = o, how in ('명칭일치', '규격후보')      # 수동후보는 사람이 확인하기 전까지 발주량에서 빼지 않습니다
-    wait = [[first.get(k, ''), item[:60], n(q), state, d, sure.get(k, False)] for d, state, k, item, q in db.execute('''
+    wait = [[first.get(k, ''), item[:60], *(lambda q, ok: (q, state, d, ok))(*sets(item, n(q), sure.get(k, False)))] for d, state, k, item, q in db.execute('''
         select o.ordered_on,o.status,a.canonical,max(l.item),sum(l.qty) from cn_orders o join cn_lines l using(po) join cn_alias a on a.sku=l.sku
         where o.status in ('부분입고','입고완료','부분출고') group by 1,2,3 order by 1,5 desc''')]
     total, count = db.execute("select sum(total_fen),count(*) from cn_orders where status not in ('캔슬','견적대기')").fetchone()
