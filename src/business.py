@@ -238,7 +238,7 @@ def ops(s):
     good = {k: ok.get(k) or (None if f'쿠팡 {k} 수집 확인' in s.get('오류', {}) else s.get('수집')) for k in ('판매', '재고')}
     kept = {t[0]: t[5] for t in text['보관표']}
     return {'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
-            'ads': [[*k, *v] for k, v in sorted(ads.items())], 'check': [[i, said.get(i, 0), thirty.get(i, 0)] for i in range(len(specs)) if i in said or i in thirty], 'part': [], 'month': month,
+            'ads': [[*k, *v] for k, v in sorted(ads.items())], 'check': [[i, said[i], thirty.get(i, 0)] for i in sorted(said)], 'part': [], 'month': month,
             'cn': po, 'back': [[i, *v] for i, v in sorted(returned.items())], 'backDay': sheet.get('기준일', ''), 'kw': [[r[0], r[1], r[9], r[10]] for r in s['키워드']],
             'paidOct': kept.get('10월 실제 정산', []), 'daily': kept.get('마감한 일별 마진', []), 'began': s.get('지난끝', ''),
             'goal': [r for r in text['목표'] if r[3] != 'nv'], 'set': {k: s['설정'][k] for k in ('전환 잠정기간', '판단 최소 클릭수', '판단 최소 광고비', '발주 소요일', '안전재고', '목표 재고')},
