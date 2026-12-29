@@ -6,6 +6,7 @@ const S = [{ cost: [4000, .1, 2000, 10000] }, { cost: [3000, .1, 1000, 8000] }, 
 
 test('ROAS 500%, 손익분기 250%, 2배. 광고 전 손실이면 손익분기 없음', () => { near(K.roas(5e5, 1e5), 5); near(K.breakeven(.4), 2.5); eq(K.breakeven(0), null); eq(K.breakeven(-.1), null); eq(K.roas(5, 0), null); });
 test('이익 = 상품 수익 − 원가 − 수수료 − 물류 − 광고비(부가세 포함)', () => { const r = K.pnl([l(0, 10, 105000)], S, 5000); near(r.pre, 10 * K.unit(S[0].cost)); near(r.net, r.pre - 5500); eq(r.held.length, 0); });
+test('정산에 맞춘 원가가 있으면 실제 결제 금액에서 뺍니다', () => { const c = [5000, .1, 2000], r = K.pnl([{ ...l(0, 2, 30000), c }], S); near(r.income, 30000); near(r.pre, 30000 - 3300 - 4400 - 10000); });
 test('광고비를 모르는 날이 있으면 이익 보류, 광고 전 금액은 유지', () => { const r = K.pnl([l(0, 10, 105000)], S, 0, 3); eq(r.net, null); eq(r.rate, null); eq(r.held.join(), '광고비'); assert(r.pre > 0); });
 test('원가를 모르는 판매: 5% 이하는 따로 표시, 넘으면 보류', () => { const a = K.pnl([l(0, 100, 1e6), l(2, 1, 2e4)], S), b = K.pnl([l(0, 10, 1e5), l(2, 2, 2e4)], S); eq(a.held.length, 0); eq(a.ua, 2e4); eq(b.net, null); eq(b.held.join(), '원가'); });
 test('재고 0과 모름을 구분하고, 수요 0이면 예측하지 않음', () => { eq(K.stockDays(0, 3), 0); eq(K.stockDays(null, 3), null); eq(K.stockDays(10, 0), null); eq(K.runway(10, 0), null); eq(K.runway(null, 2), null); });

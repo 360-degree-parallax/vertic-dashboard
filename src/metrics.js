@@ -8,13 +8,15 @@ const K = (() => {
 
   /* 한 기간의 손익. 줄 l = {s 규격, d 날짜, q 수량, a 주문금액}, cost = 규격별 직접 연결 광고비(부가세 제외)
      missing = 광고비를 모르는 날 수. 원가를 모르는 판매가 5%를 넘거나 광고비를 모르는 날이 있으면 이익을 계산하지 않습니다. */
+  /* 정산에 맞춘 원가 l.c가 있는 줄은 실제 결제 금액에서, 없으면 정리본 판매가에서 뺍니다. */
   function pnl(lines, specs, cost = 0, missing = 0) {
     const r = { q: 0, a: 0, income: 0, cogs: 0, fee: 0, gros: 0, uq: 0, ua: 0, ad: cost * 1.1, held: [] };
     for (const l of lines) {
-      const c = specs[l.s].cost;
+      const c = l.c || specs[l.s].cost;
       r.q += l.q; r.a += l.a;
       if (!c) { r.uq += l.q; r.ua += l.a; continue; }
-      r.income += c[3] * l.q; r.cogs += c[0] * l.q; r.fee += c[3] * c[1] * 1.1 * l.q; r.gros += c[2] * 1.1 * l.q;
+      const p = l.c ? l.a : c[3] * l.q;
+      r.income += p; r.cogs += c[0] * l.q; r.fee += p * c[1] * 1.1; r.gros += c[2] * 1.1 * l.q;
     }
     r.pre = r.income - r.cogs - r.fee - r.gros;
     r.preRate = div(r.pre, r.income);

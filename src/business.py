@@ -69,6 +69,48 @@ def fill(s, P, L, base):
             p[2], p[4] = [c, *x['가정'], round(a / q)], '시트 원가'
 
 
+def settled(s, P, L, base, option):
+    """({달: 실제 손익}, {달: [수수료 배율, 그로스비 배율, 쿠폰·보상·취소 차이율]}).
+    배율은 화면의 식(결제 매출과 수량 × (1 − CUT))으로 계산한 광고 전 마진 합계가 그 달 정산과 같아지게 맞춥니다."""
+    r, real, fx = s.get('로켓', {}), {}, {}
+    if not r:
+        return real, fx
+    began = dt.datetime.fromtimestamp(base / 1000, KST).date()
+    last = (dt.date.fromisoformat(r['기준일']) - began).days       # 정산은 기준일 전날까지입니다
+    paid, seen = {}, {}
+    for h, i, q, a, _ in L:
+        k = (began + dt.timedelta(days=h // 24)).strftime('%Y-%m')
+        for box, use in ((paid, True), (seen, h // 24 < last)):
+            v = box.setdefault(k, {}).setdefault(i, [0, 0])
+            v[0], v[1] = v[0] + a * use, v[1] + q * use
+    for k, v in r['정산'].items():
+        net = {i: [*z] for i, z in paid.get(k, {}).items()}
+        for o, z in s.get('시트', {}).get('월별', {}).get(k, {}).items():
+            if o in option and option[o] in net:
+                net[option[o]][0] -= z[2]
+                net[option[o]][1] -= z[3]
+        total, bare = sum(z[0] for z in net.values()), sum(z[0] for i, z in net.items() if not P[i][2])
+        share = min(1, v[0] / total) if total > 0 else 1        # 정산이 하루 이틀 덜 잡힌 달은 원가도 그만큼만 셉니다
+        cost = share * sum(z[1] * P[i][2][0] for i, z in net.items() if P[i][2])
+        sale, ship, fee, coupon, _, truck, live, back = v
+        real[k] = [*v, round(cost), bare]
+        rows = [(a * (1 - CUT), q * (1 - CUT), P[i][2]) for i, (a, q) in seen.get(k, {}).items() if P[i][2]]
+        A, F, G, C = (sum(f(*z) for z in rows) for f in (lambda a, q, c: a, lambda a, q, c: a * c[1], lambda a, q, c: q * c[2], lambda a, q, c: q * c[0]))
+        if A > 0 and F > 0 and G > 0 and total > 0:
+            own = 1 - bare / total      # 원가를 모르는 상품의 몫은 뺍니다
+            left = (sale - ship - fee - coupon - truck - live + back) * own - cost
+            fx[k] = [fee * own / F, ship * own / G, 1 - (left + (fee + ship) * own + C) / A]
+    return real, fx
+
+
+def current(cost, fx, price):
+    """정리본의 [원가, 수수료율, 그로스비, 판매가]를 가장 최근 정산과 실제 판매가에 맞춥니다."""
+    if not cost or not fx:
+        return cost
+    fee, ship, rest = fx[max(fx)]
+    return [cost[0], (cost[1] * fee + rest) / 1.1, cost[2] * ship / 1.1, price or cost[3]]
+
+
 def payload(s, out=None):
     text, master = s['사업'], s.get('정리본', {})
     word = {}
@@ -126,9 +168,19 @@ def payload(s, out=None):
                 day[option[o]] = day.get(option[o], 0) + v[0]
         history += [[d, i, q] for i, q in sorted(day.items())]
     fill(s, P, L, base)
+    real, fx = settled(s, P, L, base, option)
+    done, price = (dt.date.fromisoformat(s['판매기준일']) - dt.datetime.fromtimestamp(base / 1000, KST).date()).days, {}
+    for days in (28, 10 ** 6):      # 최근 28일 평균 결제 단가, 없으면 전체 기간 평균
+        got = {}
+        for h, i, q, a, _ in L:
+            if done - days < h // 24 <= done:
+                v = got.setdefault(i, [0, 0])
+                v[0], v[1] = v[0] + a, v[1] + q
+        price = {**{i: round(a / q) for i, (a, q) in got.items() if q}, **price}
     if out is not None:
-        out.update(option=option, film=film)
-    return {'P': P, 'L': L, 'ad': s.get('광고전체', []), 'base': base, 'now': int(dt.datetime.fromisoformat(s['수집']).timestamp() * 1000) if s.get('수집') else s['원장'][-1][0],
+        out.update(option=option, film=film, real=real, fx=fx, price=price)
+    P = [[*p[:2], current(p[2], fx, price.get(i)), *p[3:], p[2]] for i, p in enumerate(P)]
+    return {'fx': fx, 'P': P, 'L': L, 'ad': s.get('광고전체', []), 'base': base, 'now': int(dt.datetime.fromisoformat(s['수집']).timestamp() * 1000) if s.get('수집') else s['원장'][-1][0],
             'shop': text['상호'], 'cut': CUT, 'plan': text['기획'], 'sh': history, 'adday': text['광고일계'], 'exp': PROMO,
             'goal': text['목표'], 'set': {k: s['설정'][k] for k in ('발주 소요일', '안전재고', '목표 재고')}, 'miss': text['미연동'], 'tb': tables(s)}
 
@@ -165,11 +217,13 @@ def ops(s):
         home.setdefault(s['규격'][c]['코드'], i)
     at = lambda o: side.get(str(o), home.get(o))
     specs = []
-    for i, (label, brand, fin, _, how) in enumerate(x['P']):
+    for i, (label, brand, _, _, how, fin) in enumerate(x['P']):
         p = first.get(i)
         lost = brand == '버틱' and not p
         specs.append({'c': p['코드'] if p else '', 'l': p['규격'] if p else label, 'k': 'm' if p and p['코드'][2] != 'W' else 'w', 'b': brand, 'f': bool(p) or lost and '필름' in label,
                       'cost': [p['원가'], p['수수료율'], p['그로스비'], p['계산판매가']] if p else fin, 'how': '정리본' if fin and how != '시트 원가' or p else how if fin else ''})
+    for i, p in enumerate(specs):
+        p['raw'], p['cost'] = p['cost'], current(p['cost'], m['fx'], m['price'].get(i))
     lines = [[h, i, q, a, n] for h, i, q, a, n in x['L']]
     # 광고: 시트의 전체 상품 광고 + 그 뒤에 PC 폴더로 들어온 필름 광고
     ads, have = {}, {r[0] for r in sheet.get('광고', [])}
@@ -225,13 +279,7 @@ def ops(s):
         if not v['more']:
             end = day((dt.date.fromisoformat(k + '-28') + dt.timedelta(days=4)).replace(day=1).isoformat())
             cut[k] = near(min(end, done + 1))
-    # 실제 이익: 쿠팡 정산현황의 매출과 비용에서, 취소를 뺀 판매수량의 원가를 뺍니다
-    r_, real = s.get('로켓', {}), {}
-    for k, v in r_.get('정산', {}).items():
-        rows = [(i, g - (ca or 0), q - (cq or 0)) for i, g, q, ca, cq, *_ in month.get(k, {}).get('rows', [])]
-        net, cost = sum(a for _, a, _ in rows), sum(q * specs[i]['cost'][0] for i, _, q in rows if specs[i]['cost'])
-        share = min(1, v[0] / net) if net else 1        # 정산이 하루 이틀 덜 잡힌 달은 원가도 그만큼만 셉니다
-        real[k] = [*v, round(cost * share), sum(a for i, a, _ in rows if not specs[i]['cost'])]
+    r_, real = s.get('로켓', {}), m['real']
     refund = {}
     for k, x_ in r_.get('반품', {}).items():
         for o, v in x_.items():
@@ -294,7 +342,7 @@ def ops(s):
                 best[side[o]] = (rank, [side[o], list_, sale, min(less) if less else sale, on])
     more = {'price': [v for _, v in sorted(best.values(), key=lambda v: v[1][0])], 'coupon': [[*c[:5], sorted({side[o] for o in c[5] if o in side}), len(c[5])] for c in got('쿠폰', [])],
             'pay': got('지급', {}), 'ask': [[day(d), side.get(o), *z] for d, o, *z in got('문의', [])], 'at': {k: later[k]['때'] for k in ('판매가', '쿠폰', '지급', '문의') if k in later}, 'bad': later.get('오류', {})}
-    return {'promo': PROMO, 'real': real, 'refund': [[k, i, *v] for (k, i), v in sorted(refund.items())], 'realDay': r_.get('기준일', ''), 'more': more, 'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
+    return {'fx': m['fx'], 'promo': PROMO, 'real': real, 'refund': [[k, i, *v] for (k, i), v in sorted(refund.items())], 'realDay': r_.get('기준일', ''), 'more': more, 'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
             'ads': [[*k, *v] for k, v in sorted(ads.items())], 'check': [[i, said[i], thirty.get(i, 0)] for i in sorted(said)], 'part': [], 'month': month, 'cut': cut,
             'cn': po, 'back': [[i, *v] for i, v in sorted(returned.items())], 'backDay': sheet.get('기준일', ''), 'kw': [[r[0], r[1], r[9], r[10]] for r in s['키워드']],
             'paidOct': kept.get('10월 실제 정산', []), 'daily': kept.get('마감한 일별 마진', []), 'began': s.get('지난끝', ''),
