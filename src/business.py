@@ -10,6 +10,7 @@ from vertic import KST, Stop, landed
 norm = lambda x: re.sub(r'[\s,·ㅣ|]+', '', x)
 
 # 결제 매출 3,500만원마다 500만원이 취소된다고 봅니다. ops.html의 CR과 같은 값입니다
+PROMO = .07      # 체험단비 = 취소 뺀 매출의 7%. 광고비와 더해 광홍비로 셉니다
 CUT = 500 / 3500
 
 
@@ -128,7 +129,7 @@ def payload(s, out=None):
     if out is not None:
         out.update(option=option, film=film)
     return {'P': P, 'L': L, 'ad': s.get('광고전체', []), 'base': base, 'now': int(dt.datetime.fromisoformat(s['수집']).timestamp() * 1000) if s.get('수집') else s['원장'][-1][0],
-            'shop': text['상호'], 'cut': CUT, 'plan': text['기획'], 'sh': history, 'adday': text['광고일계'], 'exp': text['체험단율'],
+            'shop': text['상호'], 'cut': CUT, 'plan': text['기획'], 'sh': history, 'adday': text['광고일계'], 'exp': PROMO,
             'goal': text['목표'], 'set': {k: s['설정'][k] for k in ('발주 소요일', '안전재고', '목표 재고')}, 'miss': text['미연동'], 'tb': tables(s)}
 
 
@@ -293,7 +294,7 @@ def ops(s):
                 best[side[o]] = (rank, [side[o], list_, sale, min(less) if less else sale, on])
     more = {'price': [v for _, v in sorted(best.values(), key=lambda v: v[1][0])], 'coupon': [[*c[:5], sorted({side[o] for o in c[5] if o in side}), len(c[5])] for c in got('쿠폰', [])],
             'pay': got('지급', {}), 'ask': [[day(d), side.get(o), *z] for d, o, *z in got('문의', [])], 'at': {k: later[k]['때'] for k in ('판매가', '쿠폰', '지급', '문의') if k in later}, 'bad': later.get('오류', {})}
-    return {'real': real, 'refund': [[k, i, *v] for (k, i), v in sorted(refund.items())], 'realDay': r_.get('기준일', ''), 'more': more, 'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
+    return {'promo': PROMO, 'real': real, 'refund': [[k, i, *v] for (k, i), v in sorted(refund.items())], 'realDay': r_.get('기준일', ''), 'more': more, 'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
             'ads': [[*k, *v] for k, v in sorted(ads.items())], 'check': [[i, said[i], thirty.get(i, 0)] for i in sorted(said)], 'part': [], 'month': month, 'cut': cut,
             'cn': po, 'back': [[i, *v] for i, v in sorted(returned.items())], 'backDay': sheet.get('기준일', ''), 'kw': [[r[0], r[1], r[9], r[10]] for r in s['키워드']],
             'paidOct': kept.get('10월 실제 정산', []), 'daily': kept.get('마감한 일별 마진', []), 'began': s.get('지난끝', ''),
