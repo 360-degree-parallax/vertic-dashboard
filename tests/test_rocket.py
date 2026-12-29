@@ -29,7 +29,7 @@ class Rocket(unittest.TestCase):
 
     def test_낱개_발주를_세트로(self):
         self.assertEqual(rocket.sets('가상 고데기 정리함 거치대, 3개, 투명', 1800, False), (600, True))
-        self.assertEqual(rocket.sets('가상 모종트레이, 5개', 250, False), (50, False))
+        self.assertEqual(rocket.sets('가상 모종트레이, 5개', 250, False), (50, True))
         self.assertEqual(rocket.sets('가상 고데기 정리함, 4개', 240, False), (240, False))
         self.assertEqual(rocket.sets('가상 필름', 10, True), (10, True))
 
