@@ -60,6 +60,12 @@ def main():
             except (ValueError, InvalidTag):
                 skipped.append(p.name)
         s = vertic.refresh(s, tmp, box)
+    if (ROOT / 'names.enc').exists():       # 수집을 시작하기 전에 팔다 만 상품의 이름
+        try:
+            for o, n in json.loads(unlock(dk, (ROOT / 'names.enc').read_bytes())).items():
+                s['상품명'][o] = s['상품명'].get(o) or n
+        except (ValueError, InvalidTag):
+            skipped.append('names.enc')
     age = (vertic.now() - dt.datetime.fromisoformat(s['수집'])).total_seconds() / 3600 if s.get('수집') else None
     if age is None:
         s['오류']['쿠팡 자료 수집 확인'] = '아직 컴퓨터에서 받은 쿠팡 자료가 없습니다. 수집 프로그램을 켜 주세요.'
