@@ -50,7 +50,7 @@ def payload(s):
     P, index, option = [], {}, {}
     for o in sorted({r[1] for r in s['원장']} | {o for o, v in latest.items() if v[0]}):
         name = s['상품명'].get(o) or f'이름 없는 옵션 {o}'
-        first, _, rest = name.partition(' ')
+        first, _, rest = name.partition(' ') if o in s['상품명'] else ('그 밖', '', name)
         key, how = text['연결'].get(o) or (None, '')
         if key and key not in master:       # 정리본에서 이름을 고친 상품은 상품키가 하나뿐일 때만 이어 줍니다
             same = [k for k in master if k.split('|')[0] == key.split('|')[0]]
