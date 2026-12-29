@@ -116,6 +116,12 @@ def collect(keys, s):
             box['오류'][name] = str(e)
         except (KeyError, TypeError, ValueError) as e:
             box['오류'][name] = f'쿠팡이 예상과 다른 형식으로 답했습니다({type(e).__name__}: {e}).'
+    if not s.get('지난끝') and s.get('원장') and box['판매'] is not None:
+        print('수집을 시작하기 전의 주문을 한 번만 받는 중입니다. 몇 분 걸릴 수 있습니다.', flush=True)
+        try:
+            box['지난'] = vertic.fetch_past(keys, vertic.dt.datetime.fromtimestamp(min(r[0] for r in s['원장']) / 1000, vertic.KST).date())
+        except (vertic.Stop, KeyError, TypeError, ValueError):
+            print('지난 주문은 다음 수집 때 다시 받습니다.', flush=True)
     try:
         desk(keys, s, book, box)
         book.save()

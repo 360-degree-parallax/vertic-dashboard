@@ -94,6 +94,26 @@ def fetch_orders(keys, start, end, keep=None):
     return list(out.values())
 
 
+def fetch_past(keys, first, floor=730, quiet=3):
+    """first 날까지의 주문을 28일씩 거슬러 받습니다. 석 달 가까이 주문이 없으면 첫 판매보다 앞이라고 보고 멈춥니다."""
+    out, b, none, end = [], first, 0, True
+    while none < quiet and (first - b).days < floor:
+        a = b - dt.timedelta(days=27)
+        try:
+            got = fetch_orders(keys, a, b)
+        except Stop as e:
+            if 'HTTP 400' not in str(e) or not out:     # 쿠팡이 더 옛 날짜를 받지 않으면 거기까지 씁니다
+                raise
+            end = False
+            break
+        lo = int(dt.datetime.combine(a, dt.time(), KST).timestamp() * 1000)
+        got = [r for r in got if r[0] >= lo]
+        out += got
+        none = 0 if got else none + 1
+        b = a - dt.timedelta(days=1)
+    return {'판매': out, '끝까지': '첫 판매' if end else b.isoformat()}
+
+
 def fetch_stock(keys):
     out = {}
     for r in pages(keys, 'inventory/summaries', {}):
@@ -303,16 +323,40 @@ def settlement_check(keys, month, mine):
     return out
 
 
+def refresh_past(s, box):
+    """수집을 시작하기 전의 주문을 첫 판매일까지 한 번만 앞에 붙입니다."""
+    x = box['지난']
+    first = min(r[0] for r in s['원장'])
+    cut = int(dt.datetime.combine(dt.datetime.fromtimestamp(first / 1000, KST).date() + dt.timedelta(days=1), dt.time(), KST).timestamp() * 1000)
+    fresh = hourly((paid, i, oid, q, q * price) for paid, items in x['판매'] if paid < cut for i, (oid, _, q, price) in enumerate(items))
+    old = [r for r in s['원장'] if r[0] < cut]
+    if not fresh or sum(r[4] for r in fresh) < sum(r[4] for r in old) * .7:
+        raise Stop('지난 주문이 이미 가진 자료보다 적어 넣지 않았습니다.')
+    s['원장'] = sorted(fresh + [r for r in s['원장'] if r[0] >= cut])
+    for _, items in x['판매']:
+        for oid, name, *_ in items:
+            if name != 'None':
+                s['상품명'].setdefault(oid, name)
+    s['지난끝'] = x['끝까지']
+
+
+def refresh_book(s, _):
+    import book
+    book.refresh_book(s, _)
+
+
 def refresh(s, folder, box):
     s.setdefault('판매기준일', max(r[0] for r in s['판매']))
     old, s['오류'] = s.get('오류', {}), {}
-    steps = [('원가 시트 확인', refresh_cost, None), ('광고 보고서 확인', refresh_ads, folder)]
+    steps = [('원가 시트 확인', refresh_cost, None), ('운영 시트 확인', refresh_book, None), ('광고 보고서 확인', refresh_ads, folder)]
     names = ('쿠팡 판매 수집 확인', '쿠팡 재고 수집 확인')
     if box and box['at'].isoformat() > s.get('수집', ''):
         s['수집'] = box['at'].isoformat()
         steps += [(names[0], refresh_sales, box), (names[1], refresh_stock, box)]
         if box.get('파일'):
             steps.insert(1, ('컴퓨터 자료 폴더 확인', refresh_files, box))
+        if box.get('지난') and not s.get('지난끝'):
+            steps.insert(-2, ('지난 주문 확인', refresh_past, box))
     elif s.get('수집'):         # 새로 온 자료가 없으면 지난 수집의 문제를 그대로 보여 줍니다
         s['오류'] = {k: v for k, v in old.items() if k in names}
     for title, f, arg in steps:

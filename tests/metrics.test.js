@@ -31,4 +31,10 @@ test('자금: 기초잔액이 없으면 순유입만, 입금 계획이 없으면
   const b = K.cash([['기초잔액', 0, 9, '', '', ''], ['기타', 2, 3, '', '', '']], [], dow); eq(b.income, false); eq(b.weeks[0].out, 3); eq(b.weeks[0].net, null); eq(b.weeks[0].bal, null); eq(K.cash([], [], dow), null);
 });
 test('자금: 같은 지급회차는 명세와 입력표에서 한 번만', () => { const r = K.cash([['기초잔액', 0, 0, '', '', ''], ['입금', 2, 100, '확정', '1회', '']], [['1회', 2, 110], ['2회', 9, 50]], dow); eq(r.weeks[0].in, 100); eq(r.weeks[1].in, 50); });
+test('권장 발주: 재고와 입고 예정을 빼고, 남거나 안 팔리면 0', () => { eq(K.reorder(2, 56, 30, 20), 62); eq(K.reorder(1, 56, 99), 0); eq(K.reorder(0, 56, 0), 0); });
+test('이익 폭포: 단계 합계가 이익 차이와 같다. 신규와 단종 포함', () => {
+  const r = K.bridge({ a: [10, 1000, 900, 300, 200], c: [2, 100, 100, 40, 20] }, { a: [12, 1080, 1080, 360, 240], b: [3, 300, 270, 90, 60] });
+  near(r.vol, 200); near(r.price, -120); near(r.mix, 200); near(r.from + r.vol + r.price + r.mix + r.coupon + r.cogs + r.fee, r.to); near(r.to, 480 + 120);
+});
+test('네 칸: 기준과 같으면 오른쪽 위. 중앙값과 파레토', () => { eq(K.quad(5, 5, 5, 5), 'tr'); eq(K.quad(4, 6, 5, 5), 'tl'); eq(K.quad(6, 4, 5, 5), 'br'); eq(K.median([3, 1, 2, 10]), 2.5); eq(K.median([]), 0); const p = K.pareto([1, 6, 3, -2], x => x); eq(p.length, 3); near(p[0].share, .6); near(p[2].cum, 1); });
 console.log(bad ? '실패가 있습니다' : '모두 통과');

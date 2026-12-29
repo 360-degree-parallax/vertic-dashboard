@@ -49,7 +49,32 @@ const K = (() => {
     }
     return { end: t + left / v, gaps, first: gaps.length ? gaps[0][0] : t + left / v };
   }
+  /* 권장 발주 = 하루 평균 × 목표 일수 − 재고 − 입고 예정. 남으면 0 */
+  const reorder = (v, goal, stock, inbound = 0) => v > 0 ? Math.max(0, Math.ceil(v * goal - stock - inbound)) : 0;
   const deadline = (end, lead, safe) => end == null || lead == null || safe == null ? null : end - lead - safe;
+
+  /* 이익이 왜 변했나. A, B = {상품: [수량, 매출, 정리본 판매가 합계, 원가, 수수료·물류]}. 단계 합계는 이익 차이와 같습니다. */
+  function bridge(A, B) {
+    const r = { vol: 0, price: 0, mix: 0, coupon: 0, cogs: 0, fee: 0 }, net = x => x[2] - x[3] - x[4], O = [0, 0, 0, 0, 0];
+    let from = 0, to = 0;
+    for (const k of new Set([...Object.keys(A), ...Object.keys(B)])) {
+      const a = A[k] || O, b = B[k] || O;
+      from += net(a); to += net(b);
+      if (a[0] > 0 && b[0] > 0) { r.vol += (b[0] - a[0]) * a[1] / a[0]; r.price += b[1] - b[0] * a[1] / a[0]; } else r.mix += b[1] - a[1];
+      r.coupon -= (b[1] - b[2]) - (a[1] - a[2]); r.cogs -= b[3] - a[3]; r.fee -= b[4] - a[4];
+    }
+    return { from, to, ...r };
+  }
+
+  /* 네 칸 나누기. x, y가 기준 이상이면 오른쪽, 위 */
+  const quad = (x, y, mx, my) => (y >= my ? 't' : 'b') + (x >= mx ? 'r' : 'l');
+  const median = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (s[(n - 1) >> 1] + s[n >> 1]) / 2 : 0; };
+
+  /* 큰 순서로 놓고 누적 비중을 붙입니다 */
+  function pareto(rows, f) {
+    const R = rows.filter(r => f(r) > 0).sort((a, b) => f(b) - f(a)), t = add(R, f); let c = 0;
+    return R.map(r => { c += f(r); return { r, v: f(r), share: f(r) / t, cum: c / t }; });
+  }
 
   /* 비교. 전기가 0이면 비율 대신 「신규」로 봅니다. */
   function change(cur, prev) {
@@ -90,6 +115,6 @@ const K = (() => {
     return { weeks: W, open: !!open, income: income.length > 0, low: W.filter(w => w.bal != null).sort((x, y) => x.bal - y.bal)[0] || null, skipped: rows.filter(r => use(r) && skip(r)).length };
   }
 
-  return { add, div, unit, pnl, roas, breakeven, demand, stockDays, runway, deadline, change, cohort, payouts, cash };
+  return { add, div, unit, pnl, roas, breakeven, demand, stockDays, runway, deadline, reorder, bridge, quad, median, pareto, change, cohort, payouts, cash };
 })();
 if (typeof module != 'undefined') module.exports = K;
