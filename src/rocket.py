@@ -23,14 +23,43 @@ def reduce(path, day):
         v = back.setdefault(d[:7], {}).setdefault(o, [0, 0, 0])       # 환불, 그 밖(교환·배송중단), 폐기
         v[0 if kind == '환불' else 1] += 1
         v[2] += state == '폐기'
-    return {'기준일': day, '월별': month, '정산': pay, '반품': back}
+    out = {'기준일': day, '월별': month, '정산': pay, '반품': back}
+    if 'sellout' in {r[0] for r in db.execute("select name from sqlite_master")}:
+        out.update(stock(db))
+    return out
+
+
+def stock(db):
+    """보관 기간, 원가표에 없는 상품의 추정 원가, 중국에서 아직 다 나오지 않은 발주. 발주번호는 넣지 않습니다."""
+    n = lambda x: 0 if x in (None, '', '-') else abs(round(float(str(x).replace(',', ''))))
+    age, cost, name = {}, {}, {}
+    part = ','.join(f'"보관기간별 판매가능재고 (전일자 기준) {x}"' for x in ('1~30일', '31~45일', '46~60일', '61~120일', '121~180일', '181일+'))
+    for o, *v in db.execute(f'select "옵션 ID",{part} from stock'):
+        v = [n(x) for x in v]
+        if any(v):
+            old = age.get(o, [0, 0, 0])
+            age[o] = [a + b for a, b in zip(old, [v[0], v[1] + v[2], sum(v[3:])])]
+    first, sure = {}, {}
+    for o, title, grade, q, sku, how, price, unit in db.execute('select option_id,product,grade,qty,cn_sku,match_type,price,unit_cost from sellout'):
+        name[o] = title
+        if q and unit:
+            cost[o] = [n(unit), n(price)]
+        if sku and (sku not in first or grade == 'NEW'):
+            first[sku], sure[sku] = o, how in ('명칭일치', '규격후보')      # 수동후보는 사람이 확인하기 전까지 발주량에서 빼지 않습니다
+    wait = [[first.get(k, ''), item[:60], n(q), state, d, sure.get(k, False)] for d, state, k, item, q in db.execute('''
+        select o.ordered_on,o.status,a.canonical,max(l.item),sum(l.qty) from cn_orders o join cn_lines l using(po) join cn_alias a on a.sku=l.sku
+        where o.status in ('부분입고','입고완료','부분출고') group by 1,2,3 order by 1,5 desc''')]
+    total, count = db.execute("select sum(total_fen),count(*) from cn_orders where status not in ('캔슬','견적대기')").fetchone()
+    return {'보관': age, '추정원가': cost, '이름': name, '발주': {'위안': (total or 0) / 100, '건수': count, '대기': wait}}
 
 
 def join(s, got):
     """운영 시트에 이미 있는 달은 시트를 그대로 씁니다."""
     sheet = s.setdefault('시트', {})
     sheet['월별'] = {**got['월별'], **sheet.get('월별', {})}
-    s['로켓'] = {k: got[k] for k in ('기준일', '정산', '반품')}
+    s['로켓'] = {k: got[k] for k in ('기준일', '정산', '반품', '보관', '추정원가', '발주') if k in got}
+    for o, n in got.get('이름', {}).items():
+        s.setdefault('상품명', {})[o] = s.get('상품명', {}).get(o) or n
 
 
 if __name__ == '__main__':

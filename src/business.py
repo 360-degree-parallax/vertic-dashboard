@@ -168,6 +168,10 @@ def payload(s, out=None):
                 day[option[o]] = day.get(option[o], 0) + v[0]
         history += [[d, i, q] for i, q in sorted(day.items())]
     fill(s, P, L, base)
+    for o, (cost, price) in s.get('로켓', {}).get('추정원가', {}).items():        # 어느 원가표에도 없는 상품은 직접 정리한 추정 원가를 씁니다
+        p = P[option[o]] if o in option else None
+        if p and not p[2]:
+            p[2], p[4] = [cost, *s['시트']['가정'], price], '추정 원가'
     real, fx = settled(s, P, L, base, option)
     done, price = (dt.date.fromisoformat(s['판매기준일']) - dt.datetime.fromtimestamp(base / 1000, KST).date()).days, {}
     for days in (28, 10 ** 6):      # 최근 28일 평균 결제 단가, 없으면 전체 기간 평균
@@ -221,7 +225,7 @@ def ops(s):
         p = first.get(i)
         lost = brand == '버틱' and not p
         specs.append({'c': p['코드'] if p else '', 'l': p['규격'] if p else label, 'k': 'm' if p and p['코드'][2] != 'W' else 'w', 'b': brand, 'f': bool(p) or lost and '필름' in label,
-                      'cost': [p['원가'], p['수수료율'], p['그로스비'], p['계산판매가']] if p else fin, 'how': '정리본' if fin and how != '시트 원가' or p else how if fin else ''})
+                      'cost': [p['원가'], p['수수료율'], p['그로스비'], p['계산판매가']] if p else fin, 'how': '정리본' if fin and how not in ('시트 원가', '추정 원가') or p else how if fin else ''})
     for i, p in enumerate(specs):
         p['raw'], p['cost'] = p['cost'], current(p['cost'], m['fx'], m['price'].get(i))
     lines = [[h, i, q, a, n] for h, i, q, a, n in x['L']]
@@ -287,6 +291,12 @@ def ops(s):
                 z = refund.setdefault((k, side[o]), [0, 0, 0])
                 for j in range(3):
                     z[j] += v[j]
+    last = real[max(real)] if real else None
+    age = {}
+    for o, v in r_.get('보관', {}).items():
+        if o in side:
+            age[side[o]] = [a + b for a, b in zip(age.get(side[o], [0, 0, 0]), v)]
+    order = r_.get('발주', {})
     f = s.get('파일', {})
     back = []
     for r in f.get('보고서', []):       # 화면에는 상품 순서로 바꾼 합계만 보냅니다
@@ -342,7 +352,8 @@ def ops(s):
                 best[side[o]] = (rank, [side[o], list_, sale, min(less) if less else sale, on])
     more = {'price': [v for _, v in sorted(best.values(), key=lambda v: v[1][0])], 'coupon': [[*c[:5], sorted({side[o] for o in c[5] if o in side}), len(c[5])] for c in got('쿠폰', [])],
             'pay': got('지급', {}), 'ask': [[day(d), side.get(o), *z] for d, o, *z in got('문의', [])], 'at': {k: later[k]['때'] for k in ('판매가', '쿠폰', '지급', '문의') if k in later}, 'bad': later.get('오류', {})}
-    return {'fx': m['fx'], 'promo': PROMO, 'real': real, 'refund': [[k, i, *v] for (k, i), v in sorted(refund.items())], 'realDay': r_.get('기준일', ''), 'more': more, 'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
+    return {'adr': last[4] / last[0] if last and last[0] else 0, 'age': [[i, *v] for i, v in sorted(age.items())], 'order': {**order, '대기': [[side.get(o), n, q, k, day(d), ok] for o, n, q, k, d, ok in order['대기']]} if order else None,
+            'fx': m['fx'], 'promo': PROMO, 'real': real, 'refund': [[k, i, *v] for (k, i), v in sorted(refund.items())], 'realDay': r_.get('기준일', ''), 'more': more, 'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
             'ads': [[*k, *v] for k, v in sorted(ads.items())], 'check': [[i, said[i], thirty.get(i, 0)] for i in sorted(said)], 'part': [], 'month': month, 'cut': cut,
             'cn': po, 'back': [[i, *v] for i, v in sorted(returned.items())], 'backDay': sheet.get('기준일', ''), 'kw': [[r[0], r[1], r[9], r[10]] for r in s['키워드']],
             'paidOct': kept.get('10월 실제 정산', []), 'daily': kept.get('마감한 일별 마진', []), 'began': s.get('지난끝', ''),
