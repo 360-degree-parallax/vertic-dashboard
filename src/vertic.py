@@ -332,6 +332,14 @@ def settlement_check(keys, month, mine):
     return out
 
 
+def old_names(s, box):
+    """지금은 팔지 않는 상품의 이름을 지난 주문에서 채웁니다. 이미 아는 이름은 바꾸지 않습니다."""
+    for _, items in ((box or {}).get('지난') or {}).get('판매', []):
+        for oid, name, *_ in items:
+            if name not in ('None', '') and not s['상품명'].get(oid):
+                s['상품명'][oid] = name
+
+
 def refresh_past(s, box):
     """수집을 시작하기 전의 주문을 첫 판매일까지 한 번만 앞에 붙입니다."""
     x = box['지난']
@@ -342,10 +350,6 @@ def refresh_past(s, box):
     if not fresh or sum(r[4] for r in fresh) < sum(r[4] for r in old) * .7:
         raise Stop('지난 주문이 이미 가진 자료보다 적어 넣지 않았습니다.')
     s['원장'] = sorted(fresh + [r for r in s['원장'] if r[0] >= cut])
-    for _, items in x['판매']:
-        for oid, name, *_ in items:
-            if name != 'None':
-                s['상품명'].setdefault(oid, name)
     s['지난끝'] = x['끝까지']
 
 
@@ -357,6 +361,7 @@ def refresh_book(s, _):
 def refresh(s, folder, box):
     s.setdefault('판매기준일', max(r[0] for r in s['판매']))
     old, s['오류'] = s.get('오류', {}), {}
+    old_names(s, box)
     steps = [('원가 시트 확인', refresh_cost, None), ('운영 시트 확인', refresh_book, None), ('광고 보고서 확인', refresh_ads, folder)]
     names = ('쿠팡 판매 수집 확인', '쿠팡 재고 수집 확인')
     if box and box['at'].isoformat() > s.get('수집', ''):

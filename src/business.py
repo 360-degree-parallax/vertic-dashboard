@@ -75,7 +75,7 @@ def payload(s, out=None):
     P, index, option, film = [], {}, {}, {}
     codes = [p['코드'] for p in s['규격']]
     where = {o: codes.index(c) for o, c in s['옵션'].items() if c in codes}
-    names = {**s.get('시트', {}).get('이름', {}), **s['상품명']}
+    names = {o: n for x in (s.get('시트', {}).get('이름', {}), s['상품명']) for o, n in x.items() if n}
     old = {o for x in s.get('시트', {}).get('월별', {}).values() for o, v in x.items() if v[1]}
     for o in sorted({r[1] for r in s['원장']} | {o for o, v in latest.items() if v[0]} | old):
         name = names.get(o) or f'이름 없는 옵션 {o}'
@@ -196,7 +196,7 @@ def ops(s):
                 extra[side[o]] = [a + b for a, b in zip(extra.get(side[o], [0] * 7), v)]
         full = began.isoformat() < k + '-02' and (began.isoformat() < k or not extra)
         sale = whole.get(k, {}) if full or not extra else {i: v[:2] for i, v in extra.items()}
-        month[k] = {'src': '주문' if full or not extra else '시트', 'more': bool(extra), 'part': not full and not extra,
+        month[k] = {'src': '주문' if full or not extra else '시트', 'more': bool(extra), 'part': not full and not extra and s.get('지난끝') != '첫 판매',
                     'rows': [[i, *sale.get(i, [0, 0]), *(extra[i][2:] if i in extra else [None] * 5)] for i in sorted(set(sale) | set(extra)) if any(sale.get(i, [0])) or any(extra.get(i, [0]))]}
     # 취소: 시트에 없는 달은 재고 API의 30일 판매수(취소를 뺀 값으로 봄)와 같은 30일의 주문 수를 견줍니다
     sold = {}
@@ -247,7 +247,7 @@ def ops(s):
         if o in side and (v[0] or v[1]):
             z = returned.setdefault(side[o], [0, 0])
             z[0], z[1] = z[0] + v[0], z[1] + v[1]
-    full = {**sheet.get('이름', {}), **s['상품명']}
+    full = {o: n for x in (sheet.get('이름', {}), s['상품명']) for o, n in x.items() if n}
     names = [(full[o], i) for o, i in side.items() if o in full] + [(p[1] + ' ' + p[0], i) for i, p in enumerate(x['P'])]
     def owner(n):       # CN 발주 줄의 상품 이름을 화면 상품에 잇습니다
         size = re.search(r'([\d.]+)인치 ?\((\d+:\d+)\)', n)

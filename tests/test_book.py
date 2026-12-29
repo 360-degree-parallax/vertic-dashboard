@@ -60,6 +60,12 @@ class Past(unittest.TestCase):
         self.assertEqual([r[2] for r in s['원장']], [1, 1, 1, 2])       # 9월 25일은 가진 자료를 그대로 둡니다
         self.assertEqual((s['지난끝'], s['상품명']['11']), ('첫 판매', '지금 이름'))
 
+    def test_빈_이름만_지난_주문에서_채운다(self):
+        s = {'상품명': {'11': '지금 이름', '12': ''}}
+        vertic.old_names(s, {'지난': {'판매': [order('2026-06-01'), order('2026-06-02', o='12'), order('2026-06-02', o='13')]}})
+        self.assertEqual(s['상품명'], {'11': '지금 이름', '12': '가상 상품', '13': '가상 상품'})
+        vertic.old_names(s, None)
+
     def test_가진_것보다_적으면_넣지_않는다(self):
         s = self.state(); was = copy.deepcopy(s)
         with self.assertRaises(vertic.Stop):
