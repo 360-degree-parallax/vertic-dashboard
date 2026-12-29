@@ -83,8 +83,8 @@ def fetch_orders(keys, start, end):
     out, a = {}, start
     while a <= end:
         b = min(a + dt.timedelta(days=27), end)
-        # 종료일 포함 여부에 상관없도록 하루 넉넉하게 받고 결제 시각으로 다시 거릅니다
-        for o in pages(keys, 'orders', {'paidDateFrom': f'{a:%Y%m%d}', 'paidDateTo': f'{b + dt.timedelta(days=1):%Y%m%d}'}):
+        # 쿠팡은 날짜를 세계 표준시로 자르므로 앞뒤로 하루씩 넉넉하게 받고 결제 시각으로 다시 거릅니다
+        for o in pages(keys, 'orders', {'paidDateFrom': f'{a - dt.timedelta(days=1):%Y%m%d}', 'paidDateTo': f'{b + dt.timedelta(days=1):%Y%m%d}'}):
             out[o['orderId']] = [int(o['paidAt']), [[str(i['vendorItemId']), str(i.get('productName')), int(i['salesQuantity']), money(i['unitSalesPrice'])] for i in o.get('orderItems') or []]]
         a = b + dt.timedelta(days=1)
         time.sleep(GAP)
@@ -121,23 +121,29 @@ def refresh_sales(s, box):
     SEED_END, CHECK_FROM = s['기존자료끝'], s['대조시작']     # SEED_END까지는 기존 판매 자료를 그대로 둡니다
     today = box['at'].date()
     yday = today - dt.timedelta(days=1)
-    start = max(D(SEED_END) + dt.timedelta(days=1), D(box['시작']))
-    if start > D(s['판매기준일']) + dt.timedelta(days=1):
+    if max(D(SEED_END) + dt.timedelta(days=1), D(box['시작'])) > D(s['판매기준일']) + dt.timedelta(days=1):
         raise Stop('받은 판매 자료 사이에 빠진 날짜가 있어 넣지 않았습니다. 다음 수집 때 다시 맞춥니다.')
-    if '대조' not in s and box['시작'] <= CHECK_FROM:
-        got, _ = orders(box['판매'], D(CHECK_FROM), D(SEED_END), s['옵션'])
-        api = [sum(v[k] for d in got.values() for v in d.values()) for k in (0, 1)]
-        old = [sum(r[k] for r in s['판매'] if CHECK_FROM <= r[0] <= SEED_END) for k in (2, 3)]
-        s['대조'] = {'API': api, '기존': old}
-    got, new = orders(box['판매'], start, today, s['옵션'])
-    lo, hi = start.isoformat(), yday.isoformat()
-    kept = [r for r in s['판매'] if not lo <= r[0] <= hi]
+    merge_ledger(s, box)
+    got, new = orders([[r[0], [[r[1], s['상품명'].get(r[1], ''), r[2], r[3]]]] for r in s['원장']], D(SEED_END) + dt.timedelta(days=1), today, s['옵션'])
+    hi = yday.isoformat()
+    kept = [r for r in s['판매'] if r[0] <= SEED_END]
     fresh = [[d, int(o), v[0], v[1]] for d, x in sorted(got.items()) if d <= hi for o, v in x.items()]
-    if not fresh and len(kept) < len(s['판매']):
-        raise Stop('이미 받은 날짜의 판매가 0건으로 와서 기존 자료를 지키고 멈췄습니다.')
     s['판매'], s['판매기준일'], s['새옵션'] = kept + fresh, hi, new
     t = got.get(today.isoformat(), {})
     s['오늘'] = [today.isoformat(), sum(v[0] for v in t.values()), sum(v[1] for v in t.values())]
+
+
+def merge_ledger(s, box):
+    """전체 상품 주문을 [결제 시각, 옵션 ID, 수량, 단가]로 쌓습니다. 이번에 받은 기간만 새 자료로 바꿉니다.
+    쿠팡은 날짜를 세계 표준시로 자르므로 '시작시각'이 없는 묶음은 첫날 오전 9시부터만 온전합니다."""
+    first = dt.datetime.combine(D(box['시작']), dt.time(9), KST)
+    lo, hi = box.get('시작시각') or int(first.timestamp() * 1000), int(box['at'].timestamp() * 1000)
+    fresh = [[paid, oid, q, price] for paid, items in box['판매'] if paid >= lo for oid, _, q, price in items]
+    old = [r for r in s['원장'] if lo <= r[0] <= hi]
+    if len(fresh) < len(old) * .7:
+        raise Stop('이미 받은 기간의 주문이 크게 줄어서 기존 자료를 지키고 멈췄습니다.')
+    s['원장'] = sorted([r for r in s['원장'] if not lo <= r[0] <= hi] + fresh)
+    s['상품명'].update({oid: name for _, items in box['판매'] for oid, name, *_ in items if name != 'None'})
 
 
 def refresh_stock(s, box):
@@ -156,6 +162,7 @@ def refresh_stock(s, box):
     for o in s['옵션']:
         q, m = got.get(o, [0, 0])
         new[o] = [q, week[o] if s['판매기준일'] == yday.isoformat() else m * 7 / 30, m]
+    s.setdefault('재고기록', {})[box['at'].date().isoformat()] = {o: v for o, v in got.items() if v[0] or v[1]}
     s['재고'] = {'일시': box['at'].date().isoformat(), '옵션': new}
 
 

@@ -33,6 +33,8 @@ def main():
         s = json.loads(unlock(dk, (state if state.exists() else ROOT / 'seed.enc').read_bytes()))
     except (ValueError, InvalidTag):
         sys.exit('DATA_KEY가 맞지 않아 자료를 열지 못했습니다.')
+    if '원장' not in s:      # 전체 상품 주문을 쌓기 전 자료라면 한 번만 옮겨 옵니다
+        s.update(json.loads(unlock(dk, (ROOT / 'history.enc').read_bytes())))
     skipped, box, inbox = [], None, ROOT / 'inbox.enc'
     if inbox.exists():
         try:

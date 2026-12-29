@@ -46,7 +46,7 @@ def load_state(keys):
 def collect(keys, s):
     now = vertic.now()
     start = vertic.sales_range(s, now.date())
-    box = {'at': now.isoformat(timespec='seconds'), '시작': start.isoformat(), '판매': None, '재고': None, '오류': {}}
+    box = {'at': now.isoformat(timespec='seconds'), '시작': start.isoformat(), '시작시각': int(vertic.dt.datetime.combine(start, vertic.dt.time(), vertic.KST).timestamp() * 1000), '판매': None, '재고': None, '오류': {}}
     for name, f in (('판매', lambda: vertic.fetch_orders(keys, start, now.date())), ('재고', lambda: vertic.fetch_stock(keys))):
         try:
             box[name] = f()
