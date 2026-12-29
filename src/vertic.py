@@ -22,7 +22,7 @@ def authorization(keys, method, path, query, stamp=None):
     return f"CEA algorithm=HmacSHA256, access-key={keys['access']}, signed-date={stamp}, signature={sig}"
 
 
-def call(keys, path, params, any_list=False):
+def call(keys, path, params, any_list=False, shape='list'):
     query = urllib.parse.urlencode(params)
     for n in range(5):
         req = urllib.request.Request(API + path + ('?' + query if query else ''), headers={
@@ -33,7 +33,7 @@ def call(keys, path, params, any_list=False):
                 body = json.loads(r.read().decode())
             if any_list and isinstance(body, list):     # 지급내역은 목록을 바로 줄 때가 있습니다
                 body = {'data': body}
-            if str(body.get('code', 'SUCCESS')) not in ('SUCCESS', '200') or not isinstance(body.get('data'), list):
+            if str(body.get('code', 'SUCCESS')) not in ('SUCCESS', '200') or shape == 'list' and not isinstance(body.get('data'), list):
                 raise Stop(f"쿠팡 응답 오류: {body.get('code')} {str(body.get('message'))[:200]}")
             return body
         except urllib.error.HTTPError as e:
@@ -340,6 +340,11 @@ def old_names(s, box):
                 s['상품명'][oid] = name
 
 
+def refresh_more(s, box):
+    import coupang
+    coupang.merge(s, box['더'], box['at'].isoformat(timespec='minutes'))
+
+
 def refresh_past(s, box):
     """수집을 시작하기 전의 주문을 첫 판매일까지 한 번만 앞에 붙입니다."""
     x = box['지난']
@@ -369,6 +374,8 @@ def refresh(s, folder, box):
         steps += [(names[0], refresh_sales, box), (names[1], refresh_stock, box)]
         if box.get('파일'):
             steps.insert(1, ('컴퓨터 자료 폴더 확인', refresh_files, box))
+        if box.get('더'):
+            steps.insert(1, ('판매가·쿠폰·지급·문의 확인', refresh_more, box))
         if box.get('지난') and not s.get('지난끝'):
             steps.insert(-2, ('지난 주문 확인', refresh_past, box))
     elif s.get('수집'):         # 새로 온 자료가 없으면 지난 수집의 문제를 그대로 보여 줍니다

@@ -4,6 +4,7 @@ import re
 
 import files
 import book
+import coupang
 from vertic import KST, Stop, landed
 
 norm = lambda x: re.sub(r'[\s,·ㅣ|]+', '', x)
@@ -263,7 +264,22 @@ def ops(s):
             'paid': [[r[0], maybe(r[1]), r[2]] for r in tab.get('정산/입금표.csv', [])], 'cash': [[r[0], day(r[1]), *r[2:]] for r in tab.get('자금/자금표.csv', [])]}
     good = {k: ok.get(k) or (None if f'쿠팡 {k} 수집 확인' in s.get('오류', {}) else s.get('수집')) for k in ('판매', '재고')}
     kept = {t[0]: t[5] for t in text['보관표']}
-    return {'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
+    later = s.get('더', {})
+    got = lambda k, none: later.get(k, {}).get('줄', none)
+    best, tag = {}, {}
+    for c in got('쿠폰', []):
+        for o in c[5]:
+            tag.setdefault(o, []).append(c)
+    for o, (list_, sale, on) in got('판매가', {}).items():      # 같은 상품이 여러 옵션이면 가장 많이 팔리는 옵션을 봅니다
+        if o in side:
+            less = [z for z in (coupang.after(sale, c) for c in tag.get(o, [])) if z is not None]
+            stock = s['재고기록'][max(s['재고기록'])].get(o, [0, 0])
+            rank = (stock[1] or 0, stock[0] or 0)
+            if side[o] not in best or rank > best[side[o]][0]:
+                best[side[o]] = (rank, [side[o], list_, sale, min(less) if less else sale, on])
+    more = {'price': [v for _, v in sorted(best.values(), key=lambda v: v[1][0])], 'coupon': [[*c[:5], sorted({side[o] for o in c[5] if o in side}), len(c[5])] for c in got('쿠폰', [])],
+            'pay': got('지급', {}), 'ask': [[day(d), side.get(o), *z] for d, o, *z in got('문의', [])], 'at': {k: later[k]['때'] for k in ('판매가', '쿠폰', '지급', '문의') if k in later}, 'bad': later.get('오류', {})}
+    return {'more': more, 'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
             'ads': [[*k, *v] for k, v in sorted(ads.items())], 'check': [[i, said[i], thirty.get(i, 0)] for i in sorted(said)], 'part': [], 'month': month, 'cut': cut,
             'cn': po, 'back': [[i, *v] for i, v in sorted(returned.items())], 'backDay': sheet.get('기준일', ''), 'kw': [[r[0], r[1], r[9], r[10]] for r in s['키워드']],
             'paidOct': kept.get('10월 실제 정산', []), 'daily': kept.get('마감한 일별 마진', []), 'began': s.get('지난끝', ''),

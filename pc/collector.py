@@ -7,6 +7,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
+import coupang
 import files
 import vertic
 
@@ -122,6 +123,12 @@ def collect(keys, s):
             box['지난'] = vertic.fetch_past(keys, vertic.dt.datetime.fromtimestamp(min(r[0] for r in s['원장']) / 1000, vertic.KST).date())
         except (vertic.Stop, KeyError, TypeError, ValueError):
             print('지난 주문은 다음 수집 때 다시 받습니다.', flush=True)
+    if now.date().isoformat() not in (s.get('더', {}).get('판매가', {}).get('때', '')[:10], s.get('더', {}).get('시도', {}).get('판매가', '')[:10]):
+        print('판매가, 쿠폰, 지급내역, 문의를 받는 중입니다. 하루 한 번은 몇 분 걸립니다.', flush=True)
+    if not box['오류']:         # 주문·재고가 막혔으면 다른 조회도 하지 않습니다
+        box['더'] = coupang.collect(keys, s, box['재고'])
+        for k, v in box['더']['오류'].items():
+            print(f'  {k}: {v} 판매와 재고는 그대로 보냅니다.', flush=True)
     try:
         desk(keys, s, book, box)
         book.save()
