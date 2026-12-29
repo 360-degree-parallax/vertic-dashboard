@@ -1,10 +1,11 @@
 """잠긴 자료를 풀어 갱신하고, 다시 잠가 site/와 state.enc로 내보냅니다. 실행 기록은 공개되므로 숫자나 오류 원문을 출력하지 않습니다."""
-import base64, datetime as dt, hashlib, html, json, os, sys, tempfile
+import base64, datetime as dt, hashlib, html, json, os, shutil, sys, tempfile
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+import business
 import vertic
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,8 +34,14 @@ def main():
         s = json.loads(unlock(dk, (state if state.exists() else ROOT / 'seed.enc').read_bytes()))
     except (ValueError, InvalidTag):
         sys.exit('DATA_KEY가 맞지 않아 자료를 열지 못했습니다.')
-    if '원장' not in s:      # 전체 상품 주문을 쌓기 전 자료라면 한 번만 옮겨 옵니다
-        s.update(json.loads(unlock(dk, (ROOT / 'history.enc').read_bytes())))
+    if '사업' not in s:      # 전체 상품 자료가 없는 예전 상태라면 한 번만 옮겨 옵니다
+        h = json.loads(unlock(dk, (ROOT / 'history.enc').read_bytes()))
+        if s.get('원장'):       # 주문 한 건씩 쌓던 자료를 시간별로 묶습니다
+            seen = {}
+            h['원장'] = vertic.hourly((r[0], seen.setdefault((r[0],), n) != n, r[1], r[2], r[2] * r[3]) for n, r in enumerate(s['원장']))
+        h.update({k: {**h[k], **s[k]} for k in ('상품명', '재고기록') if k in s})
+        h.update({k: s[k] for k in ('대조', '대조시작') if k in s})
+        s = {**s, **h}
     skipped, box, inbox = [], None, ROOT / 'inbox.enc'
     if inbox.exists():
         try:
@@ -73,12 +80,16 @@ def main():
     t = s.get('오늘') or ['', 0, 0]
     d['live'] = {'갱신': s['갱신'], '오늘': t[1:] if t[0] == today.isoformat() else None, '알림': [[html.escape(a), html.escape(b)] for a, b in al],
                  '잠금키': env['DATA_KEY'], '올리기': f"https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}/upload/main/ads"}
-    page = (ROOT / 'src/page.html').read_text(encoding='utf-8').replace('/*DATA*/null', json.dumps(d, ensure_ascii=False).replace('<', '\\u003c'))
+    whole = {**business.payload(s), '알림': d['live']['알림'], '갱신': s['갱신'], 'nv': d['nv'], 'nvnote': d['txt']['네이버설명']}
     pk = hashlib.pbkdf2_hmac('sha256', env['PAGE_PASSWORD'].encode(), base64.b64decode(s['소금']), ROUNDS)
-    site = ROOT / 'site'
-    site.mkdir(exist_ok=True)
-    (site / 'index.html').write_text((ROOT / 'src/lock.html').read_text(encoding='utf-8').replace('SALT', s['소금']).replace('ROUNDS', str(ROUNDS)), encoding='utf-8')
-    (site / 'data.enc').write_bytes(lock(pk, page.encode()))
+    gate = (ROOT / 'src/lock.html').read_text(encoding='utf-8').replace('SALT', s['소금']).replace('ROUNDS', str(ROUNDS))
+    for folder, source, data in (('site', 'home.html', whole), ('site/film', 'page.html', d)):
+        out = ROOT / folder
+        out.mkdir(exist_ok=True)
+        page = (ROOT / 'src' / source).read_text(encoding='utf-8').replace('/*DATA*/null', json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c'))
+        (out / 'index.html').write_text(gate, encoding='utf-8')
+        (out / 'data.enc').write_bytes(lock(pk, page.encode()))
+    shutil.copy(ROOT / 'src/font.woff2', ROOT / 'site/font.woff2')
     (ROOT / 'state.enc').write_bytes(lock(dk, json.dumps(s, ensure_ascii=False).encode()))
     print('갱신 완료.', '문제 없음' if not al else f'확인할 일 {len(al)}건이 있습니다. 내용은 대시보드에서 확인하세요.')
 

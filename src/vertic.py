@@ -124,7 +124,7 @@ def refresh_sales(s, box):
     if max(D(SEED_END) + dt.timedelta(days=1), D(box['시작'])) > D(s['판매기준일']) + dt.timedelta(days=1):
         raise Stop('받은 판매 자료 사이에 빠진 날짜가 있어 넣지 않았습니다. 다음 수집 때 다시 맞춥니다.')
     merge_ledger(s, box)
-    got, new = orders([[r[0], [[r[1], s['상품명'].get(r[1], ''), r[2], r[3]]]] for r in s['원장']], D(SEED_END) + dt.timedelta(days=1), today, s['옵션'])
+    got, new = orders([[r[0], [[r[1], s['상품명'].get(r[1], ''), r[2], r[3] / r[2]]]] for r in s['원장'] if r[2]], D(SEED_END) + dt.timedelta(days=1), today, s['옵션'])
     hi = yday.isoformat()
     kept = [r for r in s['판매'] if r[0] <= SEED_END]
     fresh = [[d, int(o), v[0], v[1]] for d, x in sorted(got.items()) if d <= hi for o, v in x.items()]
@@ -133,14 +133,26 @@ def refresh_sales(s, box):
     s['오늘'] = [today.isoformat(), sum(v[0] for v in t.values()), sum(v[1] for v in t.values())]
 
 
+def hourly(lines):
+    """(결제 시각, 주문 안 순서, 옵션, 수량, 금액)을 시간별로 더합니다. 주문 수는 첫 상품에 한 번만 셉니다."""
+    x = defaultdict(lambda: [0, 0, 0])
+    for paid, i, oid, q, amount in lines:
+        v = x[paid // 3600000 * 3600000, oid]
+        v[0] += q
+        v[1] += amount
+        v[2] += i == 0
+    return [[*k, *v] for k, v in sorted(x.items())]
+
+
 def merge_ledger(s, box):
-    """전체 상품 주문을 [결제 시각, 옵션 ID, 수량, 단가]로 쌓습니다. 이번에 받은 기간만 새 자료로 바꿉니다.
+    """전체 상품 판매를 [시간, 옵션 ID, 수량, 금액, 주문 수]로 묶어 쌓습니다. 주문 한 건씩은 남기지 않습니다.
+    이번에 받은 기간만 새 자료로 바꿉니다.
     쿠팡은 날짜를 세계 표준시로 자르므로 '시작시각'이 없는 묶음은 첫날 오전 9시부터만 온전합니다."""
     first = dt.datetime.combine(D(box['시작']), dt.time(9), KST)
     lo, hi = box.get('시작시각') or int(first.timestamp() * 1000), int(box['at'].timestamp() * 1000)
-    fresh = [[paid, oid, q, price] for paid, items in box['판매'] if paid >= lo for oid, _, q, price in items]
+    fresh = hourly((paid, i, oid, q, q * price) for paid, items in box['판매'] if paid >= lo for i, (oid, _, q, price) in enumerate(items))
     old = [r for r in s['원장'] if lo <= r[0] <= hi]
-    if len(fresh) < len(old) * .7:
+    if sum(r[4] for r in fresh) < sum(r[4] for r in old) * .7:
         raise Stop('이미 받은 기간의 주문이 크게 줄어서 기존 자료를 지키고 멈췄습니다.')
     s['원장'] = sorted([r for r in s['원장'] if not lo <= r[0] <= hi] + fresh)
     s['상품명'].update({oid: name for _, items in box['판매'] for oid, name, *_ in items if name != 'None'})
@@ -160,9 +172,10 @@ def refresh_stock(s, box):
             week[str(o)] += q
     new = {}
     for o in s['옵션']:
-        q, m = got.get(o, [0, 0])
+        old = s['재고']['옵션'].get(o, [0, 0, 0])
+        q, m = got.get(o) or [old[0], old[2]]       # 응답에 없는 옵션은 품절로 보지 않고 지난 값을 둡니다
         new[o] = [q, week[o] if s['판매기준일'] == yday.isoformat() else m * 7 / 30, m]
-    s.setdefault('재고기록', {})[box['at'].date().isoformat()] = {o: v for o, v in got.items() if v[0] or v[1]}
+    s.setdefault('재고기록', {})[box['at'].date().isoformat()] = got        # 0개도 그대로 남겨 '확인 안 됨'과 구분합니다
     s['재고'] = {'일시': box['at'].date().isoformat(), '옵션': new}
 
 
@@ -172,6 +185,8 @@ def refresh_cost(s, _):
             rows = list(csv.reader(io.StringIO(r.read().decode('utf-8-sig'))))
     except (OSError, csv.Error):
         raise Stop('마진계산기 시트에 접속하지 못해 이전 원가를 쓰고 있습니다. 인터넷 연결과 시트 공유 설정을 확인해 주세요.')
+    from business import read_master
+    read_master(s, rows)
     norm = lambda x: re.sub(r'\s+', ' ', x).strip()
     head = next((r for r in rows[:10] if '원가' in map(norm, r) and '그로스 수수료' in map(norm, r)), None)
     if not head:
@@ -246,7 +261,7 @@ def refresh_ads(s, folder):
             h = next(i for i, r in enumerate(t[:15]) if set(AD) <= {x.strip() for x in r})
             ix = [[x.strip() for x in t[h]].index(a) for a in AD]
             num = lambda x: float(str(x).replace(',', '') or 0) if str(x).strip() != '-' else 0
-            rows, days = [], set()
+            rows, days, total = [], set(), defaultdict(lambda: [0] * 4)
             for r in t[h + 1:]:
                 v = [r[i] if i < len(r) else '' for i in ix]
                 if not v[0]:
@@ -254,16 +269,21 @@ def refresh_ads(s, folder):
                 day = int(re.sub(r'\D', '', v[0].split('.0')[0])[:8])
                 D(f'{day // 10000}-{day // 100 % 100:02}-{day % 100:02}')
                 days.add(day)
+                name = s['상품명'].get(str(int(num(v[1]))), '') if v[1] else ''
+                x = total[str(day), s['사업']['브랜드'].get(name.split(' ')[0], name.split(' ')[0]) or '그 밖']
+                for i, c in enumerate(('광고비', '총 전환매출액(14일)', '클릭수', '노출수')):
+                    x[i] += num(v[AD.index(c)])
                 if v[1] and str(int(num(v[1]))) in s['옵션']:
                     rows.append([day, int(num(v[1])), v[2], int(num(v[3])) if v[3] else 0] + [num(x) for x in v[4:]])
-            if not rows:
+            if not days:
                 raise ValueError
+            s['광고전체'] = sorted([r for r in s.get('광고전체', []) if not str(min(days)) <= r[0] <= str(max(days))] + [[*k, *map(round, v)] for k, v in total.items()])
             s['광고'] = [r for r in s['광고'] if not min(days) <= r[0] <= max(days)] + rows
             used.append(mark)
         except (StopIteration, ValueError, KeyError, IndexError, zipfile.BadZipFile, ET.ParseError):
             bad.append(p.name)
     if bad:
-        raise Stop(f"{', '.join(bad)}은 일별·옵션별 광고 보고서 형식이 아니거나 필름 광고가 없어 넣지 않았습니다.")
+        raise Stop(f"{', '.join(bad)}은 일별·옵션별 광고 보고서 형식이 아니라 넣지 않았습니다.")
 
 
 def refresh(s, folder, box):
