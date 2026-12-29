@@ -6,6 +6,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import business
+import rocket
 import vertic
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,6 +67,11 @@ def main():
                 s['상품명'][o] = s['상품명'].get(o) or n
         except (ValueError, InvalidTag):
             skipped.append('names.enc')
+    if (ROOT / 'rocket.enc').exists():      # 직접 내려받은 판매분석, 정산현황, 반품의 월별 합계
+        try:
+            rocket.join(s, json.loads(unlock(dk, (ROOT / 'rocket.enc').read_bytes())))
+        except (ValueError, KeyError, InvalidTag):
+            skipped.append('rocket.enc')
     age = (vertic.now() - dt.datetime.fromisoformat(s['수집'])).total_seconds() / 3600 if s.get('수집') else None
     if age is None:
         s['오류']['쿠팡 자료 수집 확인'] = '아직 컴퓨터에서 받은 쿠팡 자료가 없습니다. 수집 프로그램을 켜 주세요.'

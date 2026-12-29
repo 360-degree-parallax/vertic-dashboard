@@ -224,6 +224,20 @@ def ops(s):
         if not v['more']:
             end = day((dt.date.fromisoformat(k + '-28') + dt.timedelta(days=4)).replace(day=1).isoformat())
             cut[k] = near(min(end, done + 1))
+    # 실제 이익: 쿠팡 정산현황의 매출과 비용에서, 취소를 뺀 판매수량의 원가를 뺍니다
+    r_, real = s.get('로켓', {}), {}
+    for k, v in r_.get('정산', {}).items():
+        rows = [(i, g - (ca or 0), q - (cq or 0)) for i, g, q, ca, cq, *_ in month.get(k, {}).get('rows', [])]
+        net, cost = sum(a for _, a, _ in rows), sum(q * specs[i]['cost'][0] for i, _, q in rows if specs[i]['cost'])
+        share = min(1, v[0] / net) if net else 1        # 정산이 하루 이틀 덜 잡힌 달은 원가도 그만큼만 셉니다
+        real[k] = [*v, round(cost * share), sum(a for i, a, _ in rows if not specs[i]['cost'])]
+    refund = {}
+    for k, x_ in r_.get('반품', {}).items():
+        for o, v in x_.items():
+            if o in side:
+                z = refund.setdefault((k, side[o]), [0, 0, 0])
+                for j in range(3):
+                    z[j] += v[j]
     f = s.get('파일', {})
     back = []
     for r in f.get('보고서', []):       # 화면에는 상품 순서로 바꾼 합계만 보냅니다
@@ -279,7 +293,7 @@ def ops(s):
                 best[side[o]] = (rank, [side[o], list_, sale, min(less) if less else sale, on])
     more = {'price': [v for _, v in sorted(best.values(), key=lambda v: v[1][0])], 'coupon': [[*c[:5], sorted({side[o] for o in c[5] if o in side}), len(c[5])] for c in got('쿠폰', [])],
             'pay': got('지급', {}), 'ask': [[day(d), side.get(o), *z] for d, o, *z in got('문의', [])], 'at': {k: later[k]['때'] for k in ('판매가', '쿠폰', '지급', '문의') if k in later}, 'bad': later.get('오류', {})}
-    return {'more': more, 'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
+    return {'real': real, 'refund': [[k, i, *v] for (k, i), v in sorted(refund.items())], 'realDay': r_.get('기준일', ''), 'more': more, 'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
             'ads': [[*k, *v] for k, v in sorted(ads.items())], 'check': [[i, said[i], thirty.get(i, 0)] for i in sorted(said)], 'part': [], 'month': month, 'cut': cut,
             'cn': po, 'back': [[i, *v] for i, v in sorted(returned.items())], 'backDay': sheet.get('기준일', ''), 'kw': [[r[0], r[1], r[9], r[10]] for r in s['키워드']],
             'paidOct': kept.get('10월 실제 정산', []), 'daily': kept.get('마감한 일별 마진', []), 'began': s.get('지난끝', ''),
