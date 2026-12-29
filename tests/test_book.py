@@ -50,6 +50,14 @@ class Cost(unittest.TestCase):
         self.assertEqual([vertic.landed(x, 750) for x in ('', '¥ 0', '3개 5위안')], [750] * 3)
 
 
+class Cancel(unittest.TestCase):
+    def test_두_화면의_취소율이_같다(self):
+        import business
+        page = (Path(vertic.__file__).parent / 'ops.html').read_text()
+        self.assertIn('CR=500/3500', page)
+        self.assertEqual(business.CUT, 500 / 3500)
+
+
 class Past(unittest.TestCase):
     def state(self):
         return {'원장': [[T('2026-09-24', 15), '11', 1, 10000, 1], [T('2026-09-25', 9), '11', 2, 20000, 1]], '상품명': {'11': '지금 이름'}}

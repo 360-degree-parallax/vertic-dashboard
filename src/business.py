@@ -8,6 +8,9 @@ from vertic import KST, Stop, landed
 
 norm = lambda x: re.sub(r'[\s,·ㅣ|]+', '', x)
 
+# 결제 매출 3,500만원마다 500만원이 취소된다고 봅니다. ops.html의 CR과 같은 값입니다
+CUT = 500 / 3500
+
 
 def read_master(s, rows):
     """마진계산기의 모든 상품을 {상품키|이름: [이름, 원가, 수수료율, 그로스비, 판매가]}로 읽습니다."""
@@ -124,7 +127,7 @@ def payload(s, out=None):
     if out is not None:
         out.update(option=option, film=film)
     return {'P': P, 'L': L, 'ad': s.get('광고전체', []), 'base': base, 'now': int(dt.datetime.fromisoformat(s['수집']).timestamp() * 1000) if s.get('수집') else s['원장'][-1][0],
-            'shop': text['상호'], 'cut': text['취소율'], 'plan': text['기획'], 'sh': history, 'adday': text['광고일계'], 'exp': text['체험단율'],
+            'shop': text['상호'], 'cut': CUT, 'plan': text['기획'], 'sh': history, 'adday': text['광고일계'], 'exp': text['체험단율'],
             'goal': text['목표'], 'set': {k: s['설정'][k] for k in ('발주 소요일', '안전재고', '목표 재고')}, 'miss': text['미연동'], 'tb': tables(s)}
 
 
