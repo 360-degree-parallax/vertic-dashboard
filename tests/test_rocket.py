@@ -40,14 +40,14 @@ class Rocket(unittest.TestCase):
         cols = ','.join(f'"보관기간별 판매가능재고 (전일자 기준) {x}"' for x in ('1~30일', '31~45일', '46~60일', '61~120일', '121~180일', '181일+'))
         db.executescript(f'''create table stock("옵션 ID",{cols});insert into stock values('11','5','1','2','3','4','0'),('12','0','0','0','0','0','0');
         create table sellout(option_id,product,grade,qty,cn_sku,match_type,price,unit_cost);
-        insert into sellout values('11','가상 가','NEW',5,'S1','규격후보',9000,3000),('13','가상 가','반품-상',1,'S1','규격후보',8000,3000),('12','가상 나','NEW',0,'S2','수동후보',null,null);
+        insert into sellout values('11','가상 가','NEW',5,'S1','규격후보',9000,3000),('13','가상 가','반품-상',1,'S1','규격후보',8000,3000),('12','가상 나','NEW',0,'S2','수동후보',null,null),('14','가상 별모양 실링왁스 비즈 24색','NEW',0,null,'미연결',null,null),('15','가상 별모양 실링왁스','반품-상',1,'S3','수동후보',900,300);
         create table cn_orders(po,ordered_on,status,total_fen);insert into cn_orders values('비밀1','2026-01-01','부분입고',10050),('비밀2','2026-01-02','캔슬',99),('비밀3','2025-12-01','출고완료',5000);
-        create table cn_lines(po,sku,item,qty);insert into cn_lines values('비밀1','S0','가상 가',30),('비밀1','S1','가상 가',10),('비밀1','S2','가상 나',7),('비밀3','S1','가상 가',99);
-        create table cn_alias(sku,canonical);insert into cn_alias values('S0','S1'),('S1','S1'),('S2','S2');''')
+        create table cn_lines(po,sku,item,qty);insert into cn_lines values('비밀1','S0','가상 가',30),('비밀1','S1','가상 가',10),('비밀1','S2','가상 나',7),('비밀3','S1','가상 가',99),('비밀1','S3','가상 별모양 실링왁스 24색',5);
+        create table cn_alias(sku,canonical);insert into cn_alias values('S0','S1'),('S1','S1'),('S2','S2'),('S3','S3');''')
         got = rocket.stock(db)
         self.assertEqual(got['보관'], {'11': [5, 3, 7]})
         self.assertEqual(got['추정원가']['11'], [3000, 9000])
-        self.assertEqual(got['발주'], {'위안': 150.5, '건수': 2, '대기': [['11', '가상 가', 40, '부분입고', '2026-01-01', True], ['12', '가상 나', 7, '부분입고', '2026-01-01', False]]})
+        self.assertEqual(got['발주'], {'위안': 150.5, '건수': 2, '대기': [['11', '가상 가', 40, '부분입고', '2026-01-01', True], ['12', '가상 나', 7, '부분입고', '2026-01-01', False], ['14', '가상 별모양 실링왁스 24색', 5, '부분입고', '2026-01-01', True]]})
         self.assertNotIn('비밀', str(got))
 
 

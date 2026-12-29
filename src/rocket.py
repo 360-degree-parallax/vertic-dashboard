@@ -31,7 +31,9 @@ def reduce(path, day):
 
 # 사람이 확인한 발주와 상품 연결. (이름, 함께 있어야 할 말, 한 세트 개수, 확인 여부). 중국에서 낱개로 사는 상품은 세트 개수로 나눕니다
 SETS = (('고데기 정리함', '3개', 3, True), ('모종트레이', '5개', 5, True), ('담쟁이', '24개', 1, True),
-        ('뜨개 꽃 화분', '해바라기', 1, True), ('발매트', '토마토', 1, True), ('아일렛', '6mm', 1, True))
+        ('뜨개 꽃 화분', '해바라기', 1, True), ('발매트', '토마토', 1, True), ('아일렛', '6mm', 1, True), ('별모양 실링왁스', '24색', 1, True))
+# 후보가 반품 옵션을 가리켜 지금 파는 옵션으로 바꿀 상품. (발주 이름, 판매 상품 이름)
+OWNER = (('별모양 실링왁스', '별모양 실링왁스 비즈'),)
 
 
 def sets(item, q, ok):
@@ -58,7 +60,10 @@ def stock(db):
             cost[o] = [n(unit), n(price)]
         if sku and (sku not in first or grade == 'NEW'):
             first[sku], sure[sku] = o, how in ('명칭일치', '규격후보')      # 수동후보는 사람이 확인하기 전까지 발주량에서 빼지 않습니다
-    wait = [[first.get(k, ''), item[:60], *(lambda q, ok: (q, state, d, ok))(*sets(item, n(q), sure.get(k, False)))] for d, state, k, item, q in db.execute('''
+    def owner(k, item):
+        want = next((b for a, b in OWNER if a in item), None)
+        return next((o for o, t in name.items() if want and want in t), first.get(k, ''))
+    wait = [[owner(k, item), item[:60], *(lambda q, ok: (q, state, d, ok))(*sets(item, n(q), sure.get(k, False)))] for d, state, k, item, q in db.execute('''
         select o.ordered_on,o.status,a.canonical,max(l.item),sum(l.qty) from cn_orders o join cn_lines l using(po) join cn_alias a on a.sku=l.sku
         where o.status in ('부분입고','입고완료','부분출고') group by 1,2,3 order by 1,5 desc''')]
     total, count = db.execute("select sum(total_fen),count(*) from cn_orders where status not in ('캔슬','견적대기')").fetchone()
