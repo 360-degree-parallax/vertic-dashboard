@@ -8,7 +8,15 @@ from concurrent.futures import ThreadPoolExecutor
 
 from vertic import Stop
 
-TABS = ('광고원본', '판매원본')
+ALIASES = {'광고 성과': '광고원본', '판매 실적': '판매원본'}
+TABS = tuple(ALIASES)
+
+
+def source_tabs(gid):
+    return {t: gid.get(t) or gid.get(ALIASES[t]) for t in TABS}
+
+
+
 flat = lambda x: re.sub(r'\s+', '', x)
 words = lambda x: {w for w in re.split(r'[^0-9a-z가-힣.]+', x.lower()) if w}
 
@@ -112,7 +120,7 @@ def fetch(url):
     root = url.split('/export')[0]
     page = get(root + '/htmlview').replace('\\/', '/').replace('\\x3d', '=').replace('\\u003d', '=')
     gid = dict(re.findall(r'name: "([^"]+)", pageUrl: "[^"]*?gid=(\d+)', page))
-    want = {t: gid.get(t) for t in TABS}
+    want = source_tabs(gid)
     if not all(want.values()):
         raise Stop('운영 시트에서 탭을 찾지 못해 이전 값을 쓰고 있습니다: ' + ', '.join(t for t in TABS if not want[t]))
     with ThreadPoolExecutor(3) as e:
@@ -129,10 +137,10 @@ def refresh_book(s, _):
     # 실시간 원가와 재고는 refresh_cost, refresh_stock에서 별도로 갱신한다.
     prev = s.get('시트', {})
     names = dict(prev.get('이름', {}))
-    for r in table(T['판매원본'], '옵션ID', '옵션명'):
+    for r in table(T['판매 실적'], '옵션ID', '옵션명'):
         if r['옵션ID'] and r['옵션명'].strip():
             names[r['옵션ID']] = re.sub(r'\s+', ' ', r['옵션명']).strip()
-    monthly, ads = months(T['판매원본']), adverts(T['광고원본'])
+    monthly, ads = months(T['판매 실적']), adverts(T['광고 성과'])
     if (prev.get('광고') and not ads) or (prev.get('월별') and not monthly):
         raise Stop('판매 또는 광고 원본이 비어 이전 값을 유지합니다.')
     s['시트'] = {**prev, '이름': names, '월별': monthly, '광고': ads}

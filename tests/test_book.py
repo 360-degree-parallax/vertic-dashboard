@@ -11,9 +11,16 @@ order = lambda d, q=1, price=10000, o='11', h=12: [T(d, h), [[o, '가상 상품'
 
 
 class Sheet(unittest.TestCase):
+    def test_sheet_aliases(self):
+        expected = {'판매 실적':'1', '광고 성과':'2'}
+        old = {'판매원본':'1', '광고원본':'2'}
+        self.assertEqual(book.source_tabs(old), expected)
+        self.assertEqual(book.source_tabs({'판매원본':'1', '광고 성과':'2'}), expected)
+        self.assertEqual(book.source_tabs({**expected, '판매원본':'3'}), expected)
+
     def test_two_sources_and_archived_cost(self):
         s = {'원가시트':'url','시트':{'원가':[1],'이름':{'2':'옛 상품'}}}
-        data = {'판매원본':[['옵션ID','옵션명'],['1','새 상품']], '광고원본':[]}
+        data = {'판매 실적':[['옵션ID','옵션명'],['1','새 상품']], '광고 성과':[]}
         self.assertEqual(set(book.TABS),set(data))
         with mock.patch.object(book,'fetch',return_value=data), mock.patch.object(book,'months',return_value={'월':1}), mock.patch.object(book,'adverts',return_value=[1]):
             book.refresh_book(s,None)
