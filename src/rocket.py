@@ -1,6 +1,6 @@
 """비공개 저장소의 로켓그로스 분석 DB(analysis.sqlite)를 대시보드가 읽는 합계로 줄이고 잠급니다.
 실행: DATA_KEY=... python src/rocket.py analysis.sqlite 기준일(2026-12-29)   →  rocket.enc
-캠페인 이름, 접수별 줄, 상품명은 넣지 않습니다."""
+캠페인 이름과 접수별 줄은 넣지 않습니다. 등록상품·옵션·SKU 코드는 잠근 파일 안에만 둡니다."""
 import datetime as dt
 import json
 import os
@@ -29,6 +29,9 @@ def reduce(path, day):
     tables = {r[0] for r in db.execute("select name from sqlite_master")}
     if 'sellout' in tables:
         out.update(stock(db))
+    book = catalog(db, tables)
+    if book:
+        out['상품표'] = book
     if 'inbound' in tables:
         out['입고예정'] = coming(db, day)
     if 'ad_bill_raw' in tables:
@@ -48,6 +51,28 @@ def sets(item, q, ok):
         if name in item and mark in item:
             return q // size, ok or checked
     return q, ok
+
+
+def catalog(db, tables):
+    """{옵션 ID: [등록상품 ID, 등록상품명, 옵션명, SKU ID, 등급, 노출상품 ID]}. 코드는 모두 글자이고, 이름은 쿠팡 원문 그대로입니다.
+    재고 표를 먼저 쓰고, 없는 옵션만 판매분석에서 채웁니다."""
+    cols = {t: {r[1] for r in db.execute(f'pragma table_info("{t}")')} for t in tables}
+    text = lambda x: '' if x is None or str(x).strip() in ('', '-') else re.sub(r'\.0$', '', str(x).strip())
+    out = {}
+    if {'옵션 ID', '등록상품 ID', 'SKU ID', '등록상품명', '옵션명', '상품등급'} <= cols.get('stock', set()):
+        for o, *v in db.execute('select "옵션 ID","등록상품 ID","등록상품명","옵션명","SKU ID","상품등급" from stock'):
+            out[text(o)] = [*map(text, v), '']
+    for t in ('options', 'monthly_options'):
+        if {'옵션 ID', '등록상품ID', '상품명', '옵션명'} <= cols.get(t, set()):
+            for o, p, name, item in db.execute(f'select "옵션 ID","등록상품ID","상품명","옵션명" from {t}'):
+                name, item = text(name), text(item)
+                if text(o) not in out:      # 판매분석의 옵션명은 상품명으로 시작하므로 앞부분을 뗍니다
+                    out[text(o)] = [text(p), name, item[len(name):].lstrip(', ') if name and item.startswith(name) else item, '', '', '']
+    if {'옵션ID', '노출상품ID'} <= cols.get('stats30', set()):
+        for o, p in db.execute('select "옵션ID","노출상품ID" from stats30'):
+            if text(o) in out:
+                out[text(o)][5] = text(p)
+    return out
 
 
 def coming(db, day):
@@ -105,7 +130,7 @@ def join(s, got):
     """운영 시트에 이미 있는 달은 시트를 그대로 씁니다."""
     sheet = s.setdefault('시트', {})
     sheet['월별'] = {**got['월별'], **sheet.get('월별', {})}
-    s['로켓'] = {k: got[k] for k in ('기준일', '정산', '반품', '보관', '추정원가', '발주', '입고예정', '광고일') if k in got}
+    s['로켓'] = {k: got[k] for k in ('기준일', '정산', '반품', '보관', '추정원가', '발주', '입고예정', '광고일', '상품표') if k in got}
     for o, n in got.get('이름', {}).items():
         s.setdefault('상품명', {})[o] = s.get('상품명', {}).get(o) or n
 
