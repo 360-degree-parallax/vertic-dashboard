@@ -103,7 +103,7 @@ def main():
     for folder, source, data in (('site', 'one.html', sheet), ('site/all', 'home.html', whole), ('site/ops', 'ops.html', desk), ('site/film', 'page.html', d)):
         out = ROOT / folder
         out.mkdir(exist_ok=True)
-        page = (ROOT / 'src' / source).read_text(encoding='utf-8').replace('/*METRICS*/', (ROOT / 'src/metrics.js').read_text(encoding='utf-8')).replace('/*MODEL*/', (ROOT / 'src/model.js').read_text(encoding='utf-8')).replace('/*TABLE*/', (ROOT / 'src/table.js').read_text(encoding='utf-8')).replace('/*DATA*/null', json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c'))
+        page = (ROOT / 'src' / source).read_text(encoding='utf-8').replace('/*METRICS*/', (ROOT / 'src/metrics.js').read_text(encoding='utf-8')).replace('/*MODEL*/', (ROOT / 'src/model.js').read_text(encoding='utf-8')).replace('/*TABLE*/', (ROOT / 'src/table.js').read_text(encoding='utf-8')).replace('/*GRID*/', (ROOT / 'src/grid.js').read_text(encoding='utf-8')).replace('/*DATA*/null', json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c'))
         (out / 'index.html').write_text(gate, encoding='utf-8')
         (out / 'data.enc').write_bytes(lock(pk, page.encode()))
     shutil.copy(ROOT / 'src/font.woff2', ROOT / 'site/font.woff2')
