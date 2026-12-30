@@ -3,6 +3,7 @@ import sqlite3, sys, tempfile, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
+import business
 import rocket
 
 
@@ -35,6 +36,15 @@ class Rocket(unittest.TestCase):
         insert into ad_bill_raw values('전체',null,'300'),('2026년 01월 01일',null,'100'),(null,'가상 캠페인','100'),('2026년 01월 03일',null,'200');''')
         self.assertEqual(rocket.coming(db, '2026-01-04'), [['11', '2026-01-05', 100], ['14', '2026-01-06', 6]])
         self.assertEqual(rocket.bill(db), {'2026-01-01': 100, '2026-01-02': 0, '2026-01-03': 200})
+        db.execute('create table campaign("월","캠페인","청구가능액")')
+        db.executemany('insert into campaign values(?,?,?)', [('2025-12', '가상 캠페인', '500'), ('2025-12', '끝난 캠페인', '70')])
+        link = {'연결': {'가상 캠페인': ['11', '12']}, '보고서끝': '2025-12-05', '보고서': {'가상 캠페인': 120, '끝난 캠페인': 71}}
+        self.assertEqual(rocket.camps(db, link), [['가상 캠페인', ['11', '12'], '2026-01-01', '2026-01-01', 100], ['가상 캠페인', ['11', '12'], '2025-12-06', '2025-12-31', 380]])
+
+    def test_캠페인_나누기(self):
+        names, got = business.spread([['가', [1, 2], 5, 5, 90], ['가', [1, 2], 6, 6, 30], ['나', [3], 5, 6, 10], ['다', [], 5, 5, 7]], {(5, 1): 200, (6, 2): 100, (6, 3): 50})
+        self.assertEqual(names, ['가', '나', '다'])
+        self.assertEqual(got, [[5, 1, 60, 0], [5, 2, 30, 0], [6, 1, 20, 0], [6, 2, 10, 0], [6, 3, 10, 1], [5, None, 7, 2]])
 
     def test_낱개_발주를_세트로(self):
         self.assertEqual(rocket.sets('가상 고데기 정리함 거치대, 3개, 투명', 1800, False), (600, True))
