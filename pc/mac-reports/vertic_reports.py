@@ -1,4 +1,4 @@
-"""쿠팡 다운로드 보고서 한 건을 MY SELLER OS용 UTF-8 CSV로 검증·변환합니다."""
+"""쿠팡 다운로드 보고서 한 건을 VERTIC Operations용 UTF-8 CSV로 검증·변환합니다."""
 import argparse,csv,datetime as dt,hashlib,io,re,zipfile,os
 import xml.etree.ElementTree as ET
 from pathlib import Path

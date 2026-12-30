@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from vertic import Stop
 
-TABS = ('한눈에_상품원가', '재고현황', '원가갱신', '상품_차별화기획', '광고원본', '판매원본')
+TABS = ('광고원본', '판매원본')
 flat = lambda x: re.sub(r'\s+', '', x)
 words = lambda x: {w for w in re.split(r'[^0-9a-z가-힣.]+', x.lower()) if w}
 
@@ -112,7 +112,7 @@ def fetch(url):
     root = url.split('/export')[0]
     page = get(root + '/htmlview').replace('\\/', '/').replace('\\x3d', '=').replace('\\u003d', '=')
     gid = dict(re.findall(r'name: "([^"]+)", pageUrl: "[^"]*?gid=(\d+)', page))
-    want = {t: next((gid[n] for n in sorted(gid, reverse=True) if n == t or t == '원가갱신' and n.startswith(t)), None) for t in TABS}
+    want = {t: gid.get(t) for t in TABS}
     if not all(want.values()):
         raise Stop('운영 시트에서 탭을 찾지 못해 이전 값을 쓰고 있습니다: ' + ', '.join(t for t in TABS if not want[t]))
     with ThreadPoolExecutor(3) as e:
@@ -125,13 +125,17 @@ def refresh_book(s, _):
         T = fetch(s['원가시트'])
     except (OSError, csv.Error):
         raise Stop('운영 시트에 접속하지 못해 이전 원가·발주 자료를 쓰고 있습니다.')
-    day, back = stock(T['재고현황'])
-    po, send = orders(T['원가갱신'])
-    name = {r['옵션ID']: re.sub(r'\s+', ' ', r['옵션명']).strip() for t in ('판매원본', '재고현황') for r in table(T[t], '옵션ID', '옵션명') if r['옵션ID'] and r['옵션명'].strip()}
-    new = {'월별': months(T['판매원본']), '이름': name, '원가': costs(T['한눈에_상품원가']), '기준일': day, '재고': back, '발주': po, '쿠팡행': send, '가정': assumed(T['상품_차별화기획']), '광고': adverts(T['광고원본'])}
-    if len(new['원가']) < len(s.get('시트', {}).get('원가', [])) * .7:
-        raise Stop('운영 시트의 상품 원가가 크게 줄어 이전 값을 쓰고 있습니다.')
-    s['시트'] = new
+    # 수동 발주·기준일별 재고·보조 원가는 마지막 보관본만 유지한다.
+    # 실시간 원가와 재고는 refresh_cost, refresh_stock에서 별도로 갱신한다.
+    prev = s.get('시트', {})
+    names = dict(prev.get('이름', {}))
+    for r in table(T['판매원본'], '옵션ID', '옵션명'):
+        if r['옵션ID'] and r['옵션명'].strip():
+            names[r['옵션ID']] = re.sub(r'\s+', ' ', r['옵션명']).strip()
+    monthly, ads = months(T['판매원본']), adverts(T['광고원본'])
+    if (prev.get('광고') and not ads) or (prev.get('월별') and not monthly):
+        raise Stop('판매 또는 광고 원본이 비어 이전 값을 유지합니다.')
+    s['시트'] = {**prev, '이름': names, '월별': monthly, '광고': ads}
 
 
 def match(name, items):

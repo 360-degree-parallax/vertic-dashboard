@@ -11,6 +11,16 @@ order = lambda d, q=1, price=10000, o='11', h=12: [T(d, h), [[o, '가상 상품'
 
 
 class Sheet(unittest.TestCase):
+    def test_two_sources_and_archived_cost(self):
+        s = {'원가시트':'url','시트':{'원가':[1],'이름':{'2':'옛 상품'}}}
+        data = {'판매원본':[['옵션ID','옵션명'],['1','새 상품']], '광고원본':[]}
+        self.assertEqual(set(book.TABS),set(data))
+        with mock.patch.object(book,'fetch',return_value=data), mock.patch.object(book,'months',return_value={'월':1}), mock.patch.object(book,'adverts',return_value=[1]):
+            book.refresh_book(s,None)
+        self.assertEqual(s['시트']['원가'],[1])
+        self.assertEqual(s['시트']['이름'],{'1':'새 상품','2':'옛 상품'})
+        self.assertEqual(s['시트']['광고'],[1])
+
     def test_발주번호에서_날짜를_읽는다(self):
         self.assertEqual(book.number_day('S-ABC260102'), '2026-01-02')
         self.assertEqual(book.number_day('CK-S-ABC-M2601032'), '2026-01-03')
