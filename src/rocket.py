@@ -1,6 +1,7 @@
 """비공개 저장소의 로켓그로스 분석 DB(analysis.sqlite)를 대시보드가 읽는 합계로 줄이고 잠급니다.
-실행: DATA_KEY=... python src/rocket.py analysis.sqlite 기준일(2026-12-29)   →  rocket.enc
-캠페인 이름과 접수별 줄은 넣지 않습니다. 등록상품·옵션·SKU 코드는 잠근 파일 안에만 둡니다."""
+실행: DATA_KEY=... python src/rocket.py analysis.sqlite 기준일(2026-12-29) [캠페인.json]   →  rocket.enc
+캠페인.json은 {"연결": {캠페인 이름: [옵션 ID]}, "보고서끝": 날짜, "보고서": {캠페인 이름: 그달 보고서에 있던 광고비}}입니다.
+접수별 줄은 넣지 않습니다. 등록상품·옵션·SKU 코드와 캠페인 이름은 잠근 파일 안에만 둡니다."""
 import datetime as dt
 import json
 import os
@@ -12,7 +13,7 @@ from pathlib import Path
 COSTS = ('풀필먼트', '판매수수료', '쿠폰', '광고비', '밀크런', '라이브')
 
 
-def reduce(path, day):
+def reduce(path, day, link=None):
     db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
     n = lambda x: abs(round(float(x or 0)))
     month, pay, back = {}, {}, {}
@@ -36,6 +37,8 @@ def reduce(path, day):
         out['입고예정'] = coming(db, day)
     if 'ad_bill_raw' in tables:
         out['광고일'] = bill(db)
+        if link:
+            out['광고캠페인'] = camps(db, link)
     return out
 
 
@@ -87,7 +90,7 @@ def coming(db, day):
 
 
 def bill(db):
-    """날마다 청구된 광고비(부가세 제외). 청구서 기간 안에서 줄이 없는 날은 0원입니다. 캠페인 이름은 넣지 않습니다."""
+    """날마다 청구된 광고비(부가세 제외). 청구서 기간 안에서 줄이 없는 날은 0원입니다."""
     got = {}
     for d, v in db.execute('select "날짜","청구 가능 광고비" from ad_bill_raw'):
         m = re.fullmatch(r'(\d{4})년 (\d\d)월 (\d\d)일', d or '')
@@ -97,6 +100,25 @@ def bill(db):
         return {}
     a, b = (dt.date.fromisoformat(f(got)) for f in (min, max))
     return {k: got.get(k, 0) for k in ((a + dt.timedelta(days=i)).isoformat() for i in range((b - a).days + 1))}
+
+
+def camps(db, link):
+    """캠페인별 청구액(부가세 제외) [이름, 옵션 ID들, 시작일, 끝일, 금액]. 날짜별 청구서가 있으면 하루 한 줄,
+    월 합계만 있는 달은 광고 보고서에 있던 금액을 빼고 보고서 다음 날부터 그달 말일까지 한 줄입니다."""
+    owner, out, day = link['연결'], [], None
+    for d, name, v in db.execute('select "날짜","캠페인명","청구 가능 광고비" from ad_bill_raw order by rowid'):
+        m = re.fullmatch(r'(\d{4})년 (\d\d)월 (\d\d)일', d or '')
+        if m or d:
+            day = '-'.join(m.groups()) if m else None
+        elif day and name:
+            out.append([name, owner.get(name, []), day, day, round(float(v or 0))])
+    a = dt.date.fromisoformat(link['보고서끝']) + dt.timedelta(days=1)
+    b = (a.replace(day=1) + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
+    for name, v in db.execute('select "캠페인",sum("청구가능액") from campaign where "월"=? group by 1', (link['보고서끝'][:7],)):
+        left = round(float(v or 0) - link['보고서'].get(name, 0))
+        if left > 0:
+            out.append([name, owner.get(name, []), a.isoformat(), b.isoformat(), left])
+    return out
 
 
 def stock(db):
@@ -130,7 +152,7 @@ def join(s, got):
     """운영 시트에 이미 있는 달은 시트를 그대로 씁니다."""
     sheet = s.setdefault('시트', {})
     sheet['월별'] = {**got['월별'], **sheet.get('월별', {})}
-    s['로켓'] = {k: got[k] for k in ('기준일', '정산', '반품', '보관', '추정원가', '발주', '입고예정', '광고일', '상품표') if k in got}
+    s['로켓'] = {k: got[k] for k in ('기준일', '정산', '반품', '보관', '추정원가', '발주', '입고예정', '광고일', '광고캠페인', '상품표') if k in got}
     for o, n in got.get('이름', {}).items():
         s.setdefault('상품명', {})[o] = s.get('상품명', {}).get(o) or n
 
@@ -140,5 +162,5 @@ if __name__ == '__main__':
 
     import build
     out = Path(__file__).resolve().parent.parent / 'rocket.enc'
-    out.write_bytes(build.lock(base64.b64decode(os.environ['DATA_KEY']), json.dumps(reduce(sys.argv[1], sys.argv[2]), ensure_ascii=False).encode()))
+    out.write_bytes(build.lock(base64.b64decode(os.environ['DATA_KEY']), json.dumps(reduce(sys.argv[1], sys.argv[2], json.loads(Path(sys.argv[3]).read_text()) if len(sys.argv) > 3 else None), ensure_ascii=False).encode()))
     print(f'{out.name} {out.stat().st_size:,}바이트')

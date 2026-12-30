@@ -60,3 +60,8 @@ test('CSV는 표와 같은 줄만 넣고 부모와 옵션을 섞지 않으며 �
   const w = A.rowsOf(A.gr(), 'o', ...W).filter(r => r.W.has('buy')); eq(A.csvRows(w, 'o', ...W).length, w.length + 1); assert(A.csvText(p).includes('"\'=가"'));
 });
 test('이름으로 묶던 때의 링크를 등록상품으로 잇는다', () => { const A = load({ specs: [spec('100', '1', '원문 이름', 'A', { al: '접이식 미니 우산 검정' }), spec('200', '2', '다른 것', 'B')], L: daily(0, 1, 1e4) }); eq(A.legacy('가상 접이식 미니 우산').map(g => g.pid).join(), '100'); });
+test('캠페인 청구액은 광고한 옵션에만 붙고, 합계는 청구액과 같다', () => {
+  const d = T - 1, A = load({ specs: [spec('100', '1', '가', 'A'), spec('200', '2', '나', 'B')], L: [...daily(0, 3, 1e4), ...daily(1, 1, 9e3)].sort((a, b) => a[0] - b[0]), bill: [[d - 1, 700], [d, 1000]], camp: [[d, 0, 800, 0], [d, null, 200, 1]], camps: ['가상 1', '가상 2'], campDay: [d] });
+  near(A.sum([0], d, d).ad, 880); near(A.sum([1], d, d).ad, 0); const s = A.sum([0, 1], d, d); near(s.lost, 220); near(s.ad, 1100);
+  eq(A.adKind(A.sum([1], d, d), d, d), '캠페인'); near(A.sum([0, 1], d - 1, d - 1).ad, 770); eq(A.adKind(A.sum([0], d - 1, d), d - 1, d), '일부 배부');
+});
