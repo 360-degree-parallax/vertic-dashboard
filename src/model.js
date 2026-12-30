@@ -8,9 +8,17 @@ const shape=(X,demo)=>{const m={...X,demo,today:Math.floor((X.now-X.base)/DAY),Y
  const late=t=>t?(Date.now()-Date.parse(t))/6e4:1/0;m.ok={sale:demo||late(X.good.판매)<75,stock:demo||late(X.good.재고)<75};m.late=late;
  const sold={},seen={};m.L.forEach(l=>{const x=sold[l.s]||={};x[l.d]=(x[l.d]||0)+l.q});m.sh.forEach(([d,s,q])=>{(seen[s]||={})[d]=q});m.sold=sold;m.seen=seen;m.stockDay=m.sh.length?Math.max(...m.sh.map(r=>r[0])):null;
  m.adr=X.adr??.04;m.promo=X.promo??.07;m.ages=new Map((X.age||[]).map(r=>[r[0],r.slice(1)]));const rd=X.realDay?Math.round((Date.parse(X.realDay+'T00:00:00Z')-324e5-X.base)/DAY):null;
+ m.auditFresh=!!X.audit&&X.audit.day===new Date(X.now+324e5).toISOString().slice(0,10);
  m.specs.forEach((s,i)=>{s.i=i;const x=sold[i]||{},y=seen[i]||{};s.n=s.c?(s.k=='m'?(s.c[2]=='A'?'맥북 에어 ':'맥북 프로 '):'필름 ')+s.l:s.l;s.t=s.n.length>19?s.n.slice(0,11).trim()+'…'+s.n.slice(-7).trim():s.n;s.stock=y[m.stockDay]??null;s.d7=K.demand(x,y,m.Y,7,m.first);s.d28=K.demand(x,y,m.Y,28,m.first);s.left=K.stockDays(s.stock,s.d28.v);s.u=s.cost?K.unit(s.cost):null;if(s.cost){const c=s.cost,k=1-c[1]*1.1-m.adr-m.promo;s.v=s.u-c[3]*(m.adr+m.promo);s.low=k>0?(c[0]+c[2]*1.1)/k:null;s.floor=k>0?c[2]*1.1/k:null;s.cu=c[3]*(1-c[1]*1.1-m.adr)-c[2]*1.1}else s.v=null;s.old=m.ages.get(i)||null;s.part=m.part.includes(i);
   const po=m.desk.po.filter(r=>s.c&&s.main!==false&&r[0]==s.c);s.po=po;s.lead=po.filter(r=>r[6]!=null).at(-1)?.[6]??m.set['발주 소요일'];s.safe=po.filter(r=>r[7]!=null).at(-1)?.[7]??m.set['안전재고'];s.goal=m.set['목표 재고'];s.inb=po.filter(r=>r[5]=='확정'&&r[4]==null&&r[3]>=m.today&&r[2]>0).map(r=>[r[3]-m.today,r[2]]);s.over=po.filter(r=>r[5]=='확정'&&r[4]==null&&r[3]!=null&&r[3]<m.today).length;
-  s.run=K.runway(s.stock,s.d28.v,s.inb);s.dead=s.run?K.deadline(s.run.end,s.lead,s.safe):null;s.wait=(X.order?.대기||[]).filter(r=>r[0]===i);{let got=0,x=seen[i]||{},y=sold[i]||{};if(rd!=null)for(let d=rd+1;d<=m.stockDay;d++)if(x[d]!=null&&x[d-1]!=null){const z=x[d]-x[d-1]+(y[d]||0);if(z>=5)got+=z}s.way=Math.max(0,K.add(s.wait.filter(r=>r[5]),r=>r[2])-got);s.eta=[];let g2=got;for(const e of(X.eta||[]).filter(r=>r[0]===i&&r[1]>=m.today-7)){const q=e[2]-Math.min(g2,e[2]);g2-=e[2]-q;if(q)s.eta.push([e[1]-m.today,q])}s.maybe=K.add(s.wait.filter(r=>!r[5]),r=>r[2])}s.buy=s.stock==null?null:K.reorder(s.d28.v,s.goal,s.stock,K.add(s.inb,r=>r[1])+s.way)});
+  s.wait=(m.auditFresh?X.audit.cn:[]).filter(r=>r[0]===i);
+  s.verified=!!X.audit;s.way=K.add(s.wait,r=>r[2]);s.maybe=0;
+  const wing=(m.auditFresh?X.audit.wing:[]).filter(r=>r[0]===i);
+  s.eta=(X.audit?wing.filter(r=>r[3]!=null).map(r=>[r[3]-m.today,r[2]]):
+    (X.eta||[]).filter(r=>r[0]===i&&r[1]>=m.today).map(r=>[r[1]-m.today,r[2]])).sort((a,b)=>a[0]-b[0]);
+  if(m.auditFresh&&wing.length)s.inb=s.eta.filter(r=>r[0]>=0);
+  s.run=K.runway(s.stock,s.d28.v,s.inb);s.dead=s.run?K.deadline(s.run.end,s.lead,s.safe):null;
+  s.buy=s.stock==null?null:K.reorder(s.d28.v,s.goal,s.stock,K.add(s.inb,r=>r[1]))});
  m.more=X.more||{price:[],coupon:[],pay:{},ask:[],at:{},bad:{}};m.back2=X.back;m.back=X.files.filter(r=>r.유형=='반품');m.ship=X.files.filter(r=>r.유형=='배송');m.due=X.files.filter(r=>r.유형=='지급 명세').flatMap(r=>r.줄).sort((a,b)=>a[1]-b[1]);m.kws=X.files.filter(r=>r.종류=='광고').sort((a,b)=>b.기간[1]-a.기간[1]);return m};
 const date=d=>new Date(M.base+d*DAY+324e5),iso=d=>date(d).toISOString().slice(0,10),sd=d=>date(d).getUTCMonth()+1+'/'+date(d).getUTCDate(),md=d=>`${date(d).getUTCMonth()+1}월 ${date(d).getUTCDate()}일`,dow=d=>(date(d).getUTCDay()+6)%7,WD='월화수목금토일',idx=s=>Math.round((Date.parse(s)-324e5-M.base)/DAY),span=(a,b)=>`${md(a)}~${md(b)}`,ym=s=>s.replace(/^(\d+)-0?(\d+)$/,'$1년 $2월');
 const inW=s=>!S.w||s.b==S.w,hit=i=>(S.sp===''||i==S.sp)&&inW(M.specs[i]),range=()=>{const Y=M.Y;if(S.per=='d7')return[Y-6,Y];if(S.per=='x'&&S.a){const a=Math.max(M.first,Math.min(idx(S.a),Y)),b=Math.min(Y,Math.max(a,idx(S.b||iso(Y))));return[a,b]}return[Y-29,Y]};
@@ -27,3 +35,14 @@ const row=(c,l=[0])=>`<tr>${c.map((x,i)=>`<td class="${l.includes(i)?'l':''}">${
 const when=()=>M.good.판매?new Date(Date.parse(M.good.판매)+324e5).toISOString().slice(5,16).replace('-','월 ').replace('T','일 '):'확인 안 됨',scope=()=>`쿠팡 로켓그로스, ${S.sp!==''?M.specs[S.sp].n:S.w||'전체 상품'}`;
 const top=x=>{if(!(x>0))return 1;const p=10**Math.floor(Math.log10(x));return[1,1.5,2,3,4,5,8,10].find(k=>k*p>=x)*p};
 const steps=(R,W,z=1)=>{const mob=W<560,lw=(mob?96:150)*z,vw=(mob?84:110)*z,h=34*z,ty=22*z;let c=0;const J=R.map(([n,v,tot])=>{const x=tot?[0,v]:[c,c+v];c=x[1];return[n,v,tot,Math.min(...x),Math.max(...x)]}),lo=Math.min(0,...J.map(j=>j[3])),hi=Math.max(...J.map(j=>j[4]),1),X=v=>lw+(v-lo)/(hi-lo)*(W-lw-vw);return`<svg height="${J.length*h+6}" viewBox="0 0 ${W} ${J.length*h+6}" role="img" aria-label="단계별 금액">${J.map((j,i)=>`<text class="${j[2]?'v':''}" x="0" y="${i*h+ty}" style="font-size:${13.5*z}px;${j[2]?'':'fill:var(--ink)'}">${E(j[0])}</text><rect x="${X(j[3])}" y="${i*h+6}" width="${Math.max(2,X(j[4])-X(j[3]))}" height="${h-12}" rx="4" fill="${j[2]?C:j[1]<0?'var(--dn)':'var(--up)'}" data-t="<b>${E(j[0])}</b><br>${f(j[1])}원"/>${i<J.length-1?`<path d="M${X(j[2]?j[1]:(j[1]<0?j[3]:j[4]))} ${i*h+h-6}v12" stroke="var(--sub)"/>`:''}<text class="v" x="${W}" y="${i*h+ty}" text-anchor="end">${j[2]||j[1]<0?'':'+'}${man(j[1])}</text>`).join('')}<path d="M${X(0)} 0V${J.length*h}" stroke="var(--line)"/></svg>`};
+
+function pipeline(m){
+ const a=m.audit;if(!a)return null;
+ const sum=rows=>K.add(rows,r=>r[2]),cn=sum(a.cn),wing=sum(a.wing);
+ return {cn,wing,total:cn+wing,unmapped:sum([...a.cn,...a.wing].filter(r=>r[0]==null))};
+}
+function pipelineList(m){
+ const v=pipeline(m);if(!v)return '';
+ const list=(label,rows,q)=>`<details><summary>${label} · ${f(q)}개</summary>${rows.map(([i,n,count,d])=>`<p><span>${E(n)}</span><b>${f(count)}개</b><small>${i==null?'옵션 연결 전':'옵션 연결됨'}${d==null?'':' · '+sd(d)}</small></p>`).join('')}</details>`;
+ return `<div class="pan eta"><h2>전체 입고 예상 · ${E(m.audit.day)} 기준 <b>${f(v.total)}개</b></h2><div>${m.auditFresh?'':'이전 검증 자료입니다. 현재 발주 계산에서 제외합니다. '}옵션 연결 전 ${f(v.unmapped)}개도 전체 합계에 포함합니다.</div>${list('쿠팡 센터 미입고',m.audit.wing,v.wing)}${list('CN 출고 대기',m.audit.cn,v.cn)}</div>`;
+}

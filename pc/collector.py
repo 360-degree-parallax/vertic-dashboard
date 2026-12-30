@@ -130,6 +130,13 @@ def collect(keys, s):
         for k, v in box['더']['오류'].items():
             print(f'  {k}: {v} 판매와 재고는 그대로 보냅니다.', flush=True)
     try:
+        path = FOLDER / 'incoming.json'
+        if path.is_file():
+            import incoming
+            try:
+                box['incoming'] = incoming.read(path)
+            except (ValueError, KeyError, TypeError, OSError):
+                print('입고 자료 검증 실패. 직전 검증본을 유지합니다.', flush=True)
         desk(keys, s, book, box)
         book.save()
     except (OSError, ValueError, KeyError, TypeError) as e:

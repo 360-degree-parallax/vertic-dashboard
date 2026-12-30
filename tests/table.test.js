@@ -37,10 +37,10 @@ test('일부 품절: 가장 급한 옵션과 규격, 남은 조치 수를 보인
 });
 test('입고 예정은 현재고에 더하지 않고, 날짜를 모르는 발주가 있으면 권장 수량을 숨긴다', () => {
   const X = { specs: [spec('100', '1', '가', 'A')], L: daily(0, 2, 1e4), sh: stock(0, 10) }, A = load({ ...X, eta: [[0, T + 3, 200]] }), [r] = A.rowsOf(A.gr(), 'p', ...W);
-  eq(r.stock, 10); eq(r.inq, 200); eq(r.inD, 3); assert(!r.W.has('buy')); const B = load({ ...X, order: { 대기: [[0, '가', 100, '', T - 5, true]] } }), [q] = B.rowsOf(B.gr(), 'p', ...W); eq(q.act, '입고일 확인'); const D = load(X), [z] = D.rowsOf(D.gr(), 'p', ...W); eq(z.act, '32개 발주 검토');
+  eq(r.stock, 10); eq(r.inq, 200); eq(r.inD, 3); assert(!r.W.has('buy')); const B = load({ ...X, audit: { day:'2026-03-02', cn:[[0,'가',100,null]], wing:[] } }), [q] = B.rowsOf(B.gr(), 'p', ...W); eq(q.act, '입고일 확인'); const D = load(X), [z] = D.rowsOf(D.gr(), 'p', ...W); eq(z.act, '32개 발주 검토');
 });
 test('날짜를 모르는 발주분이 같은 묶음의 다른 색에 붙어 있으면 새 수량을 권하지 않는다', () => {
-  const A = load({ specs: [spec('100', '1', '가', '검정', { oi: 5 }), spec('100', '2', '가', '흰색', { oi: 5 }), spec('200', '3', '나', '', { oi: 6 })], L: [...daily(0, 2, 1e4), ...daily(1, 2, 1e4), ...daily(2, 2, 1e4)].sort((a, b) => a[0] - b[0]), sh: [...stock(0, 10), ...stock(1, 10), ...stock(2, 10)], order: { 대기: [[0, '가', 100, '', T - 5, true]] } }), O = A.rowsOf(A.gr(), 'o', ...W);
+  const A = load({ specs: [spec('100', '1', '가', '검정', { oi: 5 }), spec('100', '2', '가', '흰색', { oi: 5 }), spec('200', '3', '나', '', { oi: 6 })], L: [...daily(0, 2, 1e4), ...daily(1, 2, 1e4), ...daily(2, 2, 1e4)].sort((a, b) => a[0] - b[0]), sh: [...stock(0, 10), ...stock(1, 10), ...stock(2, 10)], audit: { day:'2026-03-02', cn:[[0,'가',100,null]], wing:[] } }), O = A.rowsOf(A.gr(), 'o', ...W);
   eq(O.map(r => r.act).join(), '입고일 확인,발주분 규격 확인,32개 발주 검토');
 });
 test('반품 등급은 발주 검토에 넣지 않는다', () => { const A = load({ specs: [spec('100', '1', '가', 'A', { gr: '반품-상' })], L: daily(0, 1, 1e4), sh: stock(0, 1).map(r => r[0] === T ? [T, 0, 0] : r) }), [r] = A.rowsOf(A.gr(), 'p', ...W); assert(!r.W.has('buy')); eq(r.state, '품절'); });
@@ -64,4 +64,15 @@ test('캠페인 청구액은 광고한 옵션에만 붙고, 합계는 청구액�
   const d = T - 1, A = load({ specs: [spec('100', '1', '가', 'A'), spec('200', '2', '나', 'B')], L: [...daily(0, 3, 1e4), ...daily(1, 1, 9e3)].sort((a, b) => a[0] - b[0]), bill: [[d - 1, 700], [d, 1000]], camp: [[d, 0, 800, 0], [d, null, 200, 1]], camps: ['가상 1', '가상 2'], campDay: [d] });
   near(A.sum([0], d, d).ad, 880); near(A.sum([1], d, d).ad, 0); const s = A.sum([0, 1], d, d); near(s.lost, 220); near(s.ad, 1100);
   eq(A.adKind(A.sum([1], d, d), d, d), '캠페인'); near(A.sum([0, 1], d - 1, d - 1).ad, 770); eq(A.adKind(A.sum([0], d - 1, d), d - 1, d), '일부 배부');
+});
+
+test('검증 전 발주와 과거 스냅샷은 권장 수량을 막지 않는다',()=>{
+  for (const audit of [null,{day:'2026-02-01',cn:[[0,'가',100,null]],wing:[]}]) {
+    const A=load({specs:[spec('100','1','가','A')],L:daily(0,2,1e4),sh:stock(0,10),order:{대기:[[0,'가',100,'',T-5,true]]},audit});
+    const [r]=A.rowsOf(A.gr(),'p',...W);eq(r.wait,0);eq(r.act,'32개 발주 검토');
+  }
+});
+test('같은 옵션의 CN 잔량과 WING은 분리하며 과거 ETA를 대체한다',()=>{
+  const A=load({specs:[spec('100','1','가','A')],L:daily(0,2,1e4),sh:stock(0,10),eta:[[0,T+1,99]],audit:{day:'2026-03-02',cn:[[0,'가',4,null]],wing:[[0,'가',7,T+2]]}});
+  const [r]=A.rowsOf(A.gr(),'p',...W);eq(r.inq,7);eq(r.wait,4);eq(r.inD,2);
 });

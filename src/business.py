@@ -353,7 +353,12 @@ def ops(s, each=False):
     for o, v in r_.get('보관', {}).items():
         if o in side:
             age[side[o]] = [a + b for a, b in zip(age.get(side[o], [0, 0, 0]), v)]
-    order = r_.get('발주', {})
+    import incoming
+    audit = incoming.project(s['incoming'], side, day) if s.get('incoming') else None
+    order = dict(r_.get('발주', {}))
+    if order:
+        # 구 버전은 주문 전체 수량만 있어 잔량으로 사용할 수 없다.
+        order['대기'] = []
     f = s.get('파일', {})
     back = []
     for r in f.get('보고서', []):       # 화면에는 상품 순서로 바꾼 합계만 보냅니다
@@ -417,7 +422,7 @@ def ops(s, each=False):
         rows = [[n, sorted({side[o] for o in opts if o in side}), day(a), day(b), v] for n, opts, a, b, v in r_['광고캠페인']]
         names_, got_ = spread(rows, cash)
         camp = {'camp': got_, 'camps': names_, 'campDay': sorted({d for r in rows for d in range(r[2], r[3] + 1)} | {day(d) for d in r_.get('광고일', {})})}
-    return {**camp, 'adlost': [[d, v] for d, v in sorted(lost.items())], 'adr': last[4] / last[0] if last and last[0] else 0, 'age': [[i, *v] for i, v in sorted(age.items())], 'eta': [[side[o], day(d), q] for o, d, q in r_.get('입고예정', []) if o in side], 'soon': [[s['상품명'].get(o) or '이름 없는 상품', day(d), q] for o, d, q in r_.get('입고예정', []) if o not in side], 'bill': [[day(d), v] for d, v in r_.get('광고일', {}).items()], 'order': {**order, '대기': [[side.get(o), n, q, k, day(d), ok] for o, n, q, k, d, ok in order['대기']]} if order else None,
+    return {**camp, 'audit': audit, 'adlost': [[d, v] for d, v in sorted(lost.items())], 'adr': last[4] / last[0] if last and last[0] else 0, 'age': [[i, *v] for i, v in sorted(age.items())], 'eta': [[side[o], day(d), q] for o, d, q in r_.get('입고예정', []) if o in side], 'soon': [[s['상품명'].get(o) or '이름 없는 상품', day(d), q] for o, d, q in r_.get('입고예정', []) if o not in side], 'bill': [[day(d), v] for d, v in r_.get('광고일', {}).items()], 'order': {**order, '대기': [[side.get(o), n, q, k, day(d), ok] for o, n, q, k, d, ok in order['대기']]} if order else None,
             'fx': m['fx'], 'promo': PROMO, 'real': real, 'refund': [[k, i, *v] for (k, i), v in sorted(refund.items())], 'realDay': r_.get('기준일', ''), 'more': more, 'desk': desk, 'files': back, 'log': f.get('결과', []), 'settle': s.get('정산확인', {}), 'good': good, 'done': done, 'base': base, 'now': x['now'], 'specs': specs, 'L': lines, 'sh': history,
             'ads': [[*k, *v] for k, v in sorted(ads.items())], 'check': [[i, said[i], thirty.get(i, 0)] for i in sorted(said)], 'part': [], 'month': month, 'cut': cut,
             'cn': po, 'back': [[i, *v] for i, v in sorted(returned.items())], 'backDay': sheet.get('기준일', ''), 'kw': [[r[0], r[1], r[9], r[10]] for r in s['키워드']],

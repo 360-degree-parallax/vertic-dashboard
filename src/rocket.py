@@ -14,7 +14,12 @@ COSTS = ('풀필먼트', '판매수수료', '쿠폰', '광고비', '밀크런', 
 
 
 def reduce(path, day, link=None):
-    db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+    from contextlib import closing
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        return _reduce(db, day, link)
+
+
+def _reduce(db, day, link):
     n = lambda x: abs(round(float(x or 0)))
     month, pay, back = {}, {}, {}
     for m, o, *v in db.execute('select 월,"옵션 ID","총 매출(원)","총 판매수","총 취소 금액(원)","총 취소된 상품수",방문자,장바구니,주문 from monthly_options'):

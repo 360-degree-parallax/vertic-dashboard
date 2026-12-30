@@ -372,6 +372,8 @@ def refresh(s, folder, box):
     if box and box['at'].isoformat() > s.get('수집', ''):
         s['수집'] = box['at'].isoformat()
         steps += [(names[0], refresh_sales, box), (names[1], refresh_stock, box)]
+        if box.get('incoming') and box['incoming']['day'] >= s.get('incoming', {}).get('day', ''):
+            s['incoming'] = box['incoming']
         if box.get('파일'):
             steps.insert(1, ('컴퓨터 자료 폴더 확인', refresh_files, box))
         if box.get('더'):
