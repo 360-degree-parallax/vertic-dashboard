@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
 import coupang
+import fetch
 import files
 import incoming
 import vertic
@@ -18,6 +19,7 @@ KEYS = Path(os.environ.get('VERTIC_KEYS') or Path.home() / '.vertic' / 'collecto
 EVERY = 1800
 FOLDER = Path(os.environ.get('VERTIC_FOLDER') or Path.home() / '버틱 자료')
 ORDERS = KEYS.with_name('orders.json')
+WEB = fetch.Web(FOLDER)
 
 
 class Setup(Exception):
@@ -137,7 +139,9 @@ def collect(keys, s):
                 box['incoming'] = incoming.read(path)
             except (ValueError, KeyError, TypeError, OSError):
                 print('입고 자료 검증 실패. 직전 검증본을 유지합니다.', flush=True)
+        fail = fetch.run(WEB)
         mine, bad = incoming.folder(FOLDER, now.date())
+        bad = fail + bad
         if mine and mine['day'] >= box.get('incoming', {}).get('day', ''):      # 맥 자료와 파일이 다 있으면 나중 것을 씁니다
             box['incoming'] = mine
             print('  [입고] ' + ', '.join(f"{ {'wing': '쿠팡 미입고', 'cn': 'CN 출고 대기'}[k] } {sum(r[2] for r in mine[k]):,}개({d} 파일)" for k, d in mine['at'].items()), flush=True)
@@ -215,6 +219,10 @@ def main():
         print('\n'.join(files.inspect(FOLDER)) or '아직 넣은 보고서가 없습니다.')
         return
     keys = ask() if '--reset' in sys.argv or not KEYS.exists() else json.loads(KEYS.read_text())
+    if '--incoming' in sys.argv:        # 입고 엑셀을 받는 순서를 한 번 보여 주고, 끝나면 이어서 수집합니다
+        fetch.setup(WEB)
+    elif not fetch.load():
+        print('입고 파일 자동 받기는 아직 설정 전입니다. 이 창을 닫고 setup_incoming 파일을 한 번 실행해 주세요.', flush=True)
     print('쿠팡 자료를 받는 중입니다. 이 창을 닫으면 수집이 멈춥니다.', flush=True)
     print(f'보고서와 발주·자금표를 넣는 폴더: {FOLDER}', flush=True)
     while True:
@@ -238,3 +246,5 @@ if __name__ == '__main__':
         main()
     except KeyboardInterrupt:
         pass
+    finally:
+        WEB.close()
