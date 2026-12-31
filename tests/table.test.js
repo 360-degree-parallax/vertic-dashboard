@@ -76,3 +76,9 @@ test('같은 옵션의 CN 잔량과 WING은 분리하며 과거 ETA를 대체한
   const A=load({specs:[spec('100','1','가','A')],L:daily(0,2,1e4),sh:stock(0,10),eta:[[0,T+1,99]],audit:{day:'2026-03-02',cn:[[0,'가',4,null]],wing:[[0,'가',7,T+2]]}});
   const [r]=A.rowsOf(A.gr(),'p',...W);eq(r.inq,7);eq(r.wait,4);eq(r.inD,2);
 });
+test('입고 자료가 없으면 지난 도착 예정과 CN 주문량을 참고로만 보인다', () => {
+  const X = { specs: [spec('100', '1', '가', 'A')], L: daily(0, 2, 1e4), eta: [[0, T - 1, 50]], realDay: '2026-02-20', order: { 대기: [], 참고: [[0, 100]] } }, flat = Array.from({ length: T + 1 }, (_, d) => [d, 0, 200 - 2 * d]);
+  const A = load({ ...X, sh: flat }), s = A.M.specs[0], [r] = A.rowsOf(A.gr(), 'p', ...W); eq(s.ref, 100); eq(JSON.stringify(s.late), '[[-1,50]]'); eq(r.inq, 0); eq(r.wait, 0);
+  const B = load({ ...X, sh: flat.map(x => x[0] >= T - 1 ? [x[0], 0, x[2] + 50] : x) }); eq(B.M.specs[0].late.length, 0);
+  const C2 = load({ ...X, sh: flat, audit: { day: '2026-03-02', cn: [], wing: [] } }); eq(C2.M.specs[0].ref, 0); eq(C2.M.specs[0].late.length, 0);
+});

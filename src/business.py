@@ -358,6 +358,9 @@ def ops(s, each=False):
     order = dict(r_.get('발주', {}))
     if order:
         # 구 버전은 주문 전체 수량만 있어 잔량으로 사용할 수 없다.
+        # 화면에 참고로만 보이고 합계와 권장 수량에는 넣지 않는다. 센터 도착 예정과 같은 물량인 부분출고는 뺀다.
+        sent = {o for o, _, _ in r_.get('입고예정', [])}
+        order['참고'] = [[side[o], q] for o, _, q, state, *_ in order.get('대기', []) if o in side and not (state == '부분출고' and o in sent)]
         order['대기'] = []
     f = s.get('파일', {})
     back = []

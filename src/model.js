@@ -16,6 +16,9 @@ const shape=(X,demo)=>{const m={...X,demo,today:Math.floor((X.now-X.base)/DAY),Y
   const wing=(m.auditFresh?X.audit.wing:[]).filter(r=>r[0]===i);
   s.eta=(X.audit?wing.filter(r=>r[3]!=null).map(r=>[r[3]-m.today,r[2]]):
     (X.eta||[]).filter(r=>r[0]===i&&r[1]>=m.today).map(r=>[r[1]-m.today,r[2]])).sort((a,b)=>a[0]-b[0]);
+  /* 맥의 입고 자료가 오기 전에는 지난 도착 예정과 CN 주문량을 따로 보여 주기만 합니다. 판단에는 쓰지 않습니다 */
+  s.ref=X.audit?0:K.add((X.order?.참고||[]).filter(r=>r[0]===i),r=>r[1]);s.late=[];
+  if(!X.audit){let got=0;const x=seen[i]||{},y=sold[i]||{};if(rd!=null)for(let d=rd+1;d<=m.stockDay;d++)if(x[d]!=null&&x[d-1]!=null){const z=x[d]-x[d-1]+(y[d]||0);if(z>=5)got+=z}for(const e of(X.eta||[]).filter(r=>r[0]===i&&r[1]<m.today)){const q=Math.max(0,e[2]-got);got=Math.max(0,got-e[2]);if(q)s.late.push([e[1]-m.today,q])}}
   if(m.auditFresh&&wing.length)s.inb=s.eta.filter(r=>r[0]>=0);
   s.run=K.runway(s.stock,s.d28.v,s.inb);s.dead=s.run?K.deadline(s.run.end,s.lead,s.safe):null;
   s.buy=s.stock==null?null:K.reorder(s.d28.v,s.goal,s.stock,K.add(s.inb,r=>r[1]))});
