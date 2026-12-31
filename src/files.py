@@ -381,7 +381,7 @@ def merge(s, box):
         f['보고서'] = [x for x in f['보고서'] if x not in hit] + [{k: v for k, v in r.items() if k != '줄' or r['유형'] != '상품광고'} | ({'합계': total(r)} if total(r) is not None else {})]
         note.append([r['종류'], name, '바꿈' if hit else '넣음', span])
     stamp = box.get('at', '')
-    f['결과'] = ([[stamp, *x] for x in note] + [x for x in f['결과'] if x[3] != '넣지 않음'])[:30] + [[stamp, *x] for x in box['결과']]
+    f['결과'] = ([[stamp, *x] for x in note] + [x for x in f['결과'] if x[3] not in ('넣지 않음', '확인 필요')])[:30] + [[stamp, *x] for x in box['결과']]
 
 
 def apply_ads(s, r):

@@ -354,7 +354,7 @@ def ops(s, each=False):
         if o in side:
             age[side[o]] = [a + b for a, b in zip(age.get(side[o], [0, 0, 0]), v)]
     import incoming
-    audit = incoming.project(s['incoming'], side, day) if s.get('incoming') else None
+    audit = incoming.project(s['incoming'], side, day, s) if s.get('incoming') else None
     order = dict(r_.get('발주', {}))
     if order:
         # 구 버전은 주문 전체 수량만 있어 잔량으로 사용할 수 없다.

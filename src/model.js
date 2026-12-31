@@ -8,18 +8,22 @@ const shape=(X,demo)=>{const m={...X,demo,today:Math.floor((X.now-X.base)/DAY),Y
  const late=t=>t?(Date.now()-Date.parse(t))/6e4:1/0;m.ok={sale:demo||late(X.good.판매)<75,stock:demo||late(X.good.재고)<75};m.late=late;
  const sold={},seen={};m.L.forEach(l=>{const x=sold[l.s]||={};x[l.d]=(x[l.d]||0)+l.q});m.sh.forEach(([d,s,q])=>{(seen[s]||={})[d]=q});m.sold=sold;m.seen=seen;m.stockDay=m.sh.length?Math.max(...m.sh.map(r=>r[0])):null;
  m.adr=X.adr??.04;m.promo=X.promo??.07;m.ages=new Map((X.age||[]).map(r=>[r[0],r.slice(1)]));const rd=X.realDay?Math.round((Date.parse(X.realDay+'T00:00:00Z')-324e5-X.base)/DAY):null;
- m.auditFresh=!!X.audit&&X.audit.day===new Date(X.now+324e5).toISOString().slice(0,10);
+ /* 맥에서 맞춘 자료는 그날만, 폴더에 넣은 파일은 7일까지 씁니다. 파일은 WING과 CN의 날짜를 따로 봅니다 */
+ const au=X.audit,hasK=k=>!!au&&(!au.at||au.at[k]!=null);m.on={};for(const k of['wing','cn'])m.on[k]=hasK(k)&&(au.at?m.today-au.at[k]<=7:au.day===new Date(X.now+324e5).toISOString().slice(0,10));m.has={wing:hasK('wing'),cn:hasK('cn')};
+ m.auditFresh=!!au&&['wing','cn'].every(k=>!m.has[k]||m.on[k]);
  m.specs.forEach((s,i)=>{s.i=i;const x=sold[i]||{},y=seen[i]||{};s.n=s.c?(s.k=='m'?(s.c[2]=='A'?'맥북 에어 ':'맥북 프로 '):'필름 ')+s.l:s.l;s.t=s.n.length>19?s.n.slice(0,11).trim()+'…'+s.n.slice(-7).trim():s.n;s.stock=y[m.stockDay]??null;s.d7=K.demand(x,y,m.Y,7,m.first);s.d28=K.demand(x,y,m.Y,28,m.first);s.left=K.stockDays(s.stock,s.d28.v);s.u=s.cost?K.unit(s.cost):null;if(s.cost){const c=s.cost,k=1-c[1]*1.1-m.adr-m.promo;s.v=s.u-c[3]*(m.adr+m.promo);s.low=k>0?(c[0]+c[2]*1.1)/k:null;s.floor=k>0?c[2]*1.1/k:null;s.cu=c[3]*(1-c[1]*1.1-m.adr)-c[2]*1.1}else s.v=null;s.old=m.ages.get(i)||null;s.part=m.part.includes(i);
   const po=m.desk.po.filter(r=>s.c&&s.main!==false&&r[0]==s.c);s.po=po;s.lead=po.filter(r=>r[6]!=null).at(-1)?.[6]??m.set['발주 소요일'];s.safe=po.filter(r=>r[7]!=null).at(-1)?.[7]??m.set['안전재고'];s.goal=m.set['목표 재고'];s.inb=po.filter(r=>r[5]=='확정'&&r[4]==null&&r[3]>=m.today&&r[2]>0).map(r=>[r[3]-m.today,r[2]]);s.over=po.filter(r=>r[5]=='확정'&&r[4]==null&&r[3]!=null&&r[3]<m.today).length;
-  s.wait=(m.auditFresh?X.audit.cn:[]).filter(r=>r[0]===i);
-  s.verified=!!X.audit;s.way=K.add(s.wait,r=>r[2]);s.maybe=0;
-  const wing=(m.auditFresh?X.audit.wing:[]).filter(r=>r[0]===i);
-  s.eta=(X.audit?wing.filter(r=>r[3]!=null).map(r=>[r[3]-m.today,r[2]]):
+  s.wait=(m.on.cn?au.cn:[]).filter(r=>r[0]===i);
+  s.verified=m.has.wing;s.way=K.add(s.wait,r=>r[2]);s.maybe=0;
+  const wing=(m.on.wing?au.wing:[]).filter(r=>r[0]===i);
+  s.eta=(m.has.wing?wing.filter(r=>r[3]!=null).map(r=>[r[3]-m.today,r[2]]):
     (X.eta||[]).filter(r=>r[0]===i&&r[1]>=m.today).map(r=>[r[1]-m.today,r[2]])).sort((a,b)=>a[0]-b[0]);
-  /* 맥의 입고 자료가 오기 전에는 지난 도착 예정과 CN 주문량을 따로 보여 주기만 합니다. 판단에는 쓰지 않습니다 */
-  s.ref=X.audit?0:K.add((X.order?.참고||[]).filter(r=>r[0]===i),r=>r[1]);s.late=[];
-  if(!X.audit){let got=0;const x=seen[i]||{},y=sold[i]||{};if(rd!=null)for(let d=rd+1;d<=m.stockDay;d++)if(x[d]!=null&&x[d-1]!=null){const z=x[d]-x[d-1]+(y[d]||0);if(z>=5)got+=z}for(const e of(X.eta||[]).filter(r=>r[0]===i&&r[1]<m.today)){const q=Math.max(0,e[2]-got);got=Math.max(0,got-e[2]);if(q)s.late.push([e[1]-m.today,q])}}
-  if(m.auditFresh&&wing.length)s.inb=s.eta.filter(r=>r[0]>=0);
+  /* 입고 자료가 오기 전에는 지난 도착 예정과 CN 주문량을 따로 보여 주기만 합니다. 판단에는 쓰지 않습니다 */
+  s.ref=m.has.cn?0:K.add((X.order?.참고||[]).filter(r=>r[0]===i),r=>r[1]);s.late=s.eta.filter(r=>r[0]<0);
+  /* 날짜가 없거나 예정일이 지난 물량. 오기는 하지만 언제인지 몰라 권장 수량에서만 뺍니다 */
+  s.hang=m.on.wing?K.add(wing.filter(r=>r[3]==null||r[3]<m.today),r=>r[2]):0;
+  if(!m.has.wing){let got=0;const x=seen[i]||{},y=sold[i]||{};if(rd!=null)for(let d=rd+1;d<=m.stockDay;d++)if(x[d]!=null&&x[d-1]!=null){const z=x[d]-x[d-1]+(y[d]||0);if(z>=5)got+=z}for(const e of(X.eta||[]).filter(r=>r[0]===i&&r[1]<m.today)){const q=Math.max(0,e[2]-got);got=Math.max(0,got-e[2]);if(q)s.late.push([e[1]-m.today,q])}}
+  if(m.on.wing&&wing.length)s.inb=s.eta.filter(r=>r[0]>=0);
   s.run=K.runway(s.stock,s.d28.v,s.inb);s.dead=s.run?K.deadline(s.run.end,s.lead,s.safe):null;
   s.buy=s.stock==null?null:K.reorder(s.d28.v,s.goal,s.stock,K.add(s.inb,r=>r[1]))});
  m.more=X.more||{price:[],coupon:[],pay:{},ask:[],at:{},bad:{}};m.back2=X.back;m.back=X.files.filter(r=>r.유형=='반품');m.ship=X.files.filter(r=>r.유형=='배송');m.due=X.files.filter(r=>r.유형=='지급 명세').flatMap(r=>r.줄).sort((a,b)=>a[1]-b[1]);m.kws=X.files.filter(r=>r.종류=='광고').sort((a,b)=>b.기간[1]-a.기간[1]);return m};
@@ -41,11 +45,11 @@ const steps=(R,W,z=1)=>{const mob=W<560,lw=(mob?96:150)*z,vw=(mob?84:110)*z,h=34
 
 function pipeline(m){
  const a=m.audit;if(!a)return null;
- const sum=rows=>K.add(rows,r=>r[2]),cn=sum(a.cn),wing=sum(a.wing);
- return {cn,wing,total:cn+wing,unmapped:sum([...a.cn,...a.wing].filter(r=>r[0]==null))};
+ const sum=rows=>K.add(rows,r=>r[2]),cn=sum(a.cn),wing=sum(a.wing),D=k=>a.at?.[k]!=null?sd(a.at[k])+' 파일':'';
+ return {dw:D('wing'),dc:D('cn'),none:[m.has.wing?'':'WING 입고 파일',m.has.cn?'':'CN 발주 파일'].filter(Boolean).join(', '),cn,wing,total:cn+wing,unmapped:sum([...a.cn,...a.wing].filter(r=>r[0]==null))};
 }
 function pipelineList(m){
  const v=pipeline(m);if(!v)return '';
- const list=(label,rows,q)=>`<details><summary>${label} · ${f(q)}개</summary>${rows.map(([i,n,count,d])=>`<p><span>${E(n)}</span><b>${f(count)}개</b><small>${i==null?'옵션 연결 전':'옵션 연결됨'}${d==null?'':' · '+sd(d)}</small></p>`).join('')}</details>`;
- return `<div class="pan eta"><h2>전체 입고 예상 · ${E(m.audit.day)} 기준 <b>${f(v.total)}개</b></h2><div>${m.auditFresh?'':'이전 검증 자료입니다. 현재 발주 계산에서 제외합니다. '}옵션 연결 전 ${f(v.unmapped)}개도 전체 합계에 포함합니다.</div>${list('쿠팡 센터 미입고',m.audit.wing,v.wing)}${list('CN 출고 대기',m.audit.cn,v.cn)}</div>`;
+ const list=(label,rows,q)=>`<details ${v.none?'open':''}><summary>${label} · ${f(q)}개</summary>${rows.map(([i,n,count,d])=>`<p><span>${E(n)}</span><b>${f(count)}개</b><small>${i==null?'옵션 연결 전':'옵션 연결됨'}${d==null?'':' · '+sd(d)+(d<m.today?' 예정일 지남':'')}</small></p>`).join('')}</details>`;
+ return `<div class="pan eta"><h2>${v.none?m.has.wing?'쿠팡 도착 예정':'CN 출고 대기':'전체 입고 예상'} · ${E(m.audit.day)} 기준 <b>${f(v.total)}개</b></h2><div>${m.auditFresh?'':m.audit.at?'7일이 지난 파일은 발주 계산에서 뺍니다. 새로 받아 주세요. ':'이전 검증 자료입니다. 현재 발주 계산에서 제외합니다. '}${v.none?`${v.none}이 없어 그만큼 빠져 있습니다. `:''}${v.unmapped?`옵션 연결 전 ${f(v.unmapped)}개도 전체 합계에 포함합니다.`:''}</div>${m.has.wing?list('쿠팡 센터 미입고'+(v.dw&&' ('+v.dw+')'),m.audit.wing,v.wing):''}${m.has.cn?list('CN 출고 대기'+(v.dc&&' ('+v.dc+')'),m.audit.cn,v.cn):''}</div>`;
 }

@@ -82,3 +82,9 @@ test('입고 자료가 없으면 지난 도착 예정과 CN 주문량을 참고�
   const B = load({ ...X, sh: flat.map(x => x[0] >= T - 1 ? [x[0], 0, x[2] + 50] : x) }); eq(B.M.specs[0].late.length, 0);
   const C2 = load({ ...X, sh: flat, audit: { day: '2026-03-02', cn: [], wing: [] } }); eq(C2.M.specs[0].ref, 0); eq(C2.M.specs[0].late.length, 0);
 });
+test('폴더에 넣은 입고 파일: WING과 CN을 따로 보고, 7일까지 쓰고, 날짜 모르는 물량은 권장 수량에서 뺀다', () => {
+  const X = { specs: [spec('100', '1', '가', 'A')], L: daily(0, 2, 1e4), sh: stock(0, 10), order: { 대기: [], 참고: [[0, 100]] } }, go = audit => { const A = load({ ...X, audit }); return [A.M, A.rowsOf(A.gr(), 'p', ...W)[0]] }, day = '2026-03-02';
+  let [m, r] = go({ day, at: { wing: T - 3 }, cn: [], wing: [[0, '가', 12, T - 1]] }); eq(m.on.wing, true); eq(m.on.cn, false); eq(m.specs[0].ref, 100); eq(JSON.stringify(m.specs[0].late), '[[-1,12]]'); eq(r.act, '20개 발주 검토'); eq(r.wait, 0);
+  [m, r] = go({ day, at: { wing: T, cn: T }, cn: [[0, '가', 40, null]], wing: [[0, '가', 5, T + 2]] }); eq(r.wait, 40); eq(r.qty, 0); eq(r.inq, 5); eq(m.specs[0].ref, 0);
+  [m, r] = go({ day, at: { wing: T - 8 }, cn: [], wing: [[0, '가', 12, T - 1]] }); eq(m.on.wing, false); eq(m.auditFresh, false); eq(r.act, '32개 발주 검토');
+});

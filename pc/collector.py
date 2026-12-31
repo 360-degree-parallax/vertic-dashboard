@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
 import coupang
 import files
+import incoming
 import vertic
 
 REPO = '360-degree-parallax/vertic-dashboard'
@@ -132,12 +133,18 @@ def collect(keys, s):
     try:
         path = FOLDER / 'incoming.json'
         if path.is_file():
-            import incoming
             try:
                 box['incoming'] = incoming.read(path)
             except (ValueError, KeyError, TypeError, OSError):
                 print('입고 자료 검증 실패. 직전 검증본을 유지합니다.', flush=True)
+        mine, bad = incoming.folder(FOLDER, now.date())
+        if mine and mine['day'] >= box.get('incoming', {}).get('day', ''):      # 맥 자료와 파일이 다 있으면 나중 것을 씁니다
+            box['incoming'] = mine
+            print('  [입고] ' + ', '.join(f"{ {'wing': '쿠팡 미입고', 'cn': 'CN 출고 대기'}[k] } {sum(r[2] for r in mine[k]):,}개({d} 파일)" for k, d in mine['at'].items()), flush=True)
+        for name, why in bad:
+            print(f'  [입고] {name}: {why}', flush=True)
         desk(keys, s, book, box)
+        box['파일']['결과'] += [['입고', name, '확인 필요', why] for name, why in bad]
         book.save()
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f'자료 폴더를 읽지 못했습니다. 판매와 재고는 그대로 보냅니다. ({type(e).__name__})', flush=True)
